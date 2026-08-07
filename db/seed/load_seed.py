@@ -1,9 +1,12 @@
-"""One-shot CSV -> PostgreSQL seed loader.
+"""One-shot CSV -> PostgreSQL seed loader for the food dataset.
 
 Reads restaurant.csv / dish.csv from the data directory, cleans names and
-tags, synthesizes the SRS fields that the source CSVs do not contain
-(rating, is_active, price, popularity_score, dish->restaurant linkage) with
-stable per-id deterministic values, and bulk-loads via COPY.
+tags, synthesizes the fields the source CSVs do not contain (rating,
+is_active, price, popularity_score, dish->restaurant linkage) with stable
+per-id deterministic values, and bulk-loads via COPY.
+
+The food dataset is local-only. If the CSVs are absent this exits 0 without
+loading anything, so a public checkout can still seed the products dataset.
 
 Run: python load_seed.py  (env: DATABASE_URL, DATA_DIR)
 """
@@ -113,12 +116,20 @@ def load_dishes(path: str, restaurant_ids: list[int], chunk: int = 25000):
 async def main() -> None:
     dsn = os.environ["DATABASE_URL"]
     data_dir = os.environ.get("DATA_DIR", ".")
+
+    rest_path = os.path.join(data_dir, "restaurant.csv")
+    dish_path = os.path.join(data_dir, "dish.csv")
+
+    # The food dataset is local-only: its source CSVs are not in the repo.
+    # Without them there is nothing to seed, which is a normal state for a
+    # public checkout, not an error.
+    if not (os.path.exists(rest_path) and os.path.exists(dish_path)):
+        print(f"food dataset CSVs not found in {data_dir} - skipping food seed", flush=True)
+        return
+
     conn = await asyncpg.connect(dsn)
     try:
         await conn.execute("TRUNCATE restaurants, dishes RESTART IDENTITY CASCADE")
-
-        rest_path = os.path.join(data_dir, "restaurant.csv")
-        dish_path = os.path.join(data_dir, "dish.csv")
 
         restaurants = load_restaurants(rest_path)
         print(f"restaurants: {len(restaurants)}", flush=True)
@@ -146,5 +157,6 @@ async def main() -> None:
 if __name__ == "__main__":
     try:
         asyncio.run(main())
-    except Exception:
+    except Exception as exc:
+        print(f"food seed failed: {exc}", file=sys.stderr, flush=True)
         sys.exit(1)

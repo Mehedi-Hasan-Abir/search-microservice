@@ -19,6 +19,19 @@ INDEX_CONFIGS = {
     BRANDS_INDEX: os.path.join(os.path.dirname(__file__), "..", "..", "es", "brands-index.json"),
 }
 
+DATASET_INDICES = {
+    "products": (PRODUCTS_INDEX, BRANDS_INDEX),
+    "food": (RESTAURANTS_INDEX, DISHES_INDEX),
+}
+
+
+def enabled_indices() -> list[str]:
+    """Indices belonging to datasets this deployment serves."""
+    indices: list[str] = []
+    for dataset in sorted(settings.enabled_datasets):
+        indices.extend(DATASET_INDICES.get(dataset, ()))
+    return indices
+
 
 def get_client() -> AsyncOpenSearch:
     global _client
@@ -103,24 +116,34 @@ async def ensure_indices() -> None:
     import json
 
     client = get_client()
-    for index, config_path in INDEX_CONFIGS.items():
-        if not await client.indices.exists(index=index):
-            with open(config_path) as fh:
-                config = json.load(fh)
-            await client.indices.create(index=index, body=config)
+    for index in enabled_indices():
+        if await client.indices.exists(index=index):
+            continue
+        config_path = INDEX_CONFIGS[index]
+        if not os.path.exists(config_path):
+            # Mapping file absent (a dataset whose source files are local-only).
+            # Skip rather than crash startup.
+            continue
+        with open(config_path) as fh:
+            config = json.load(fh)
+        await client.indices.create(index=index, body=config)
+
+
+async def _count_or_zero(client: AsyncOpenSearch, index: str) -> int:
+    if index not in enabled_indices():
+        return 0
+    if not await client.indices.exists(index=index):
+        return 0
+    return int((await client.count(index=index))["count"])
 
 
 async def get_index_stats() -> dict:
     client = get_client()
-    rest_count = (await client.count(index=RESTAURANTS_INDEX))["count"]
-    dish_count = (await client.count(index=DISHES_INDEX))["count"]
-    prod_count = (await client.count(index=PRODUCTS_INDEX))["count"]
-    brand_count = (await client.count(index=BRANDS_INDEX))["count"]
     return {
-        "restaurants_count": rest_count,
-        "dishes_count": dish_count,
-        "products_count": prod_count,
-        "brands_count": brand_count,
+        "restaurants_count": await _count_or_zero(client, RESTAURANTS_INDEX),
+        "dishes_count": await _count_or_zero(client, DISHES_INDEX),
+        "products_count": await _count_or_zero(client, PRODUCTS_INDEX),
+        "brands_count": await _count_or_zero(client, BRANDS_INDEX),
     }
 
 

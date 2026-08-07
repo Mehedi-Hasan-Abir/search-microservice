@@ -4,12 +4,19 @@ from urllib.request import urlopen
 
 import pytest
 
+from conftest import HAS_FOOD_MAPPINGS
+
 pytest.importorskip("testcontainers")
 pytestmark = pytest.mark.integration
 
 from testcontainers.core.container import DockerContainer
 from testcontainers.postgres import PostgresContainer
 from testcontainers.redis import RedisContainer
+
+needs_food = pytest.mark.skipif(
+    not HAS_FOOD_MAPPINGS,
+    reason="food dataset ES mappings are local-only and not present in this checkout",
+)
 
 
 @pytest.fixture(scope="session")
@@ -45,11 +52,14 @@ def stack():
         os.environ["REDIS_URL"] = f"redis://127.0.0.1:{redis.get_exposed_port(6379)}/0"
         os.environ["DATABASE_URL"] = pg.get_connection_url().replace("+psycopg2", "+asyncpg")
         os.environ["AUTO_REINDEX"] = "false"
+        os.environ["DATASETS"] = "products,food" if HAS_FOOD_MAPPINGS else "products"
         yield os_port
 
 
 @pytest.fixture(scope="session")
 def seeded(stack):
+    import asyncio
+
     import asyncpg
 
     from app.reindex import reindex
@@ -62,29 +72,50 @@ def seeded(stack):
             with open(os.path.join(os.path.dirname(__file__), "..", "db", "init.sql")) as fh:
                 await conn.execute(fh.read())
             await conn.executemany(
-                "INSERT INTO restaurants (restaurant_id, name, cuisine_type, tags, rating, is_active) VALUES ($1,$2,$3,$4,$5,$6)",
+                "INSERT INTO products "
+                "(asin, title, description_indexed, brand, price, categories, popularity_score) "
+                "VALUES ($1,$2,$3,$4,$5,$6,$7)",
                 [
-                    (1, "kacchi bhai", "biryani", ["biryani", "kacchi"], 4.8, True),
-                    (2, "pizza palace", "pizza", ["pizza", "italian"], 4.2, True),
+                    ("B001", "wireless bluetooth headphones", "over-ear noise cancelling", "sony", 199.99, ["audio"], 0.9),
+                    ("B002", "mechanical keyboard rgb", "blue switches", "corsair", 89.50, ["computer"], 0.8),
+                    ("B003", "gaming laptop 16gb", "rtx graphics", "asus", 1299.00, ["computer"], 0.7),
+                    ("B004", "stainless steel blender", "kitchen appliance", "ninja", 79.99, ["kitchen"], 0.6),
                 ],
             )
             await conn.executemany(
-                "INSERT INTO dishes (dish_id, restaurant_id, name, description, tags, price, popularity_score) VALUES ($1,$2,$3,$4,$5,$6,$7)",
-                [
-                    (1, 1, "kacchi biryani", "mutton kacchi", ["biryani", "mutton"], 450, 0.9),
-                    (2, 1, "borhani", "yogurt drink", ["drink"], 80, 0.7),
-                    (3, 2, "margherita pizza", "tomato cheese", ["pizza"], 650, 0.8),
-                    (4, 2, "pepperoni pizza", "spicy", ["pizza"], 750, 0.6),
-                ],
+                "INSERT INTO brands (brand, product_count) VALUES ($1,$2)",
+                [("sony", 1), ("corsair", 1), ("asus", 1), ("ninja", 1)],
             )
+            if HAS_FOOD_MAPPINGS:
+                await conn.executemany(
+                    "INSERT INTO restaurants (restaurant_id, name, cuisine_type, tags, rating, is_active) "
+                    "VALUES ($1,$2,$3,$4,$5,$6)",
+                    [
+                        (1, "kacchi bhai", "biryani", ["biryani", "kacchi"], 4.8, True),
+                        (2, "pizza palace", "pizza", ["pizza", "italian"], 4.2, True),
+                    ],
+                )
+                await conn.executemany(
+                    "INSERT INTO dishes "
+                    "(dish_id, restaurant_id, name, description, tags, price, popularity_score) "
+                    "VALUES ($1,$2,$3,$4,$5,$6,$7)",
+                    [
+                        (1, 1, "kacchi biryani", "mutton kacchi", ["biryani", "mutton"], 450, 0.9),
+                        (2, 1, "borhani", "yogurt drink", ["drink"], 80, 0.7),
+                        (3, 2, "margherita pizza", "tomato cheese", ["pizza"], 650, 0.8),
+                        (4, 2, "pepperoni pizza", "spicy", ["pizza"], 750, 0.6),
+                    ],
+                )
         finally:
             await conn.close()
 
-    import asyncio
-
     asyncio.run(seed())
-    rest, dishes = asyncio.run(reindex(full=True))
-    assert rest == 2 and dishes == 4
+    counts = asyncio.run(reindex(full=True))
+    assert counts["products"] == 4
+    assert counts["brands"] == 4
+    if HAS_FOOD_MAPPINGS:
+        assert counts["restaurants"] == 2
+        assert counts["dishes"] == 4
 
     from app.search import close_client
 
@@ -92,61 +123,77 @@ def seeded(stack):
     return True
 
 
-def test_search_endpoint_returns_dual_arrays(stack, seeded):
+def _client():
     from fastapi.testclient import TestClient
 
     from app.main import app
 
-    with TestClient(app) as client:
-        resp = client.get("/search?q=biryani")
+    return TestClient(app)
+
+
+def test_search_returns_products_and_brands(stack, seeded):
+    with _client() as client:
+        resp = client.get("/search?q=headphones")
         assert resp.status_code == 200
         body = resp.json()
-        assert "restaurants" in body and "dishes" in body
-        assert any(r["name"] == "kacchi bhai" for r in body["restaurants"])
-        assert any(d["name"] == "kacchi biryani" for d in body["dishes"])
+        assert "products" in body and "brands" in body
+        assert any("headphones" in p["title"] for p in body["products"])
 
 
-def test_fuzzy_matches_typo(stack, seeded):
-    from fastapi.testclient import TestClient
+def test_products_is_the_default_dataset(stack, seeded):
+    with _client() as client:
+        body = client.get("/search?q=laptop").json()
+        assert "products" in body and "brands" in body
 
-    from app.main import app
 
-    with TestClient(app) as client:
-        resp = client.get("/search?q=piza")
-        assert resp.status_code == 200
-        names = [d["name"] for d in resp.json()["dishes"]]
-        assert any("pizza" in n for n in names)
+def test_fuzzy_matches_product_typo(stack, seeded):
+    with _client() as client:
+        titles = [p["title"] for p in client.get("/search?q=keybord").json()["products"]]
+        assert any("keyboard" in t for t in titles)
+
+
+def test_brand_search_matches(stack, seeded):
+    with _client() as client:
+        brands = [b["brand"] for b in client.get("/search?q=corsair").json()["brands"]]
+        assert "corsair" in brands
 
 
 def test_empty_result_graceful(stack, seeded):
-    from fastapi.testclient import TestClient
-
-    from app.main import app
-
-    with TestClient(app) as client:
+    with _client() as client:
         resp = client.get("/search?q=zzzzqqqq")
         assert resp.status_code == 200
         body = resp.json()
-        assert body["restaurants"] == []
-        assert body["dishes"] == []
+        assert body["products"] == []
+        assert body["brands"] == []
 
 
-def test_rejects_short_query(stack, seeded):
-    from fastapi.testclient import TestClient
-
-    from app.main import app
-
-    with TestClient(app) as client:
+def test_rejects_out_of_range_query(stack, seeded):
+    with _client() as client:
         assert client.get("/search?q=a").status_code == 422
         assert client.get("/search?q=" + "x" * 101).status_code == 422
 
 
-def test_cache_hit_second_call(stack, seeded):
-    from fastapi.testclient import TestClient
+def test_rejects_unknown_dataset(stack, seeded):
+    with _client() as client:
+        assert client.get("/search?q=laptop&dataset=nope").status_code == 422
 
-    from app.main import app
 
-    with TestClient(app) as client:
-        first = client.get("/search?q=pizza").json()
-        second = client.get("/search?q=pizza").json()
+def test_cache_hit_returns_identical_payload(stack, seeded):
+    with _client() as client:
+        first = client.get("/search?q=blender").json()
+        second = client.get("/search?q=blender").json()
         assert first == second
+
+
+def test_health_endpoints_respond(stack, seeded):
+    with _client() as client:
+        assert client.get("/health/live").json()["status"] == "ok"
+        assert client.get("/health/ready").status_code == 200
+
+
+@needs_food
+def test_food_dataset_returns_restaurants_and_dishes(stack, seeded):
+    with _client() as client:
+        body = client.get("/search?q=biryani&dataset=food").json()
+        assert any(r["name"] == "kacchi bhai" for r in body["restaurants"])
+        assert any(d["name"] == "kacchi biryani" for d in body["dishes"])

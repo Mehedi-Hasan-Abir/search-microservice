@@ -79,16 +79,20 @@ services:
     networks:
       - search-net
 
-  # One-shot CSV -> PostgreSQL loader (uses the built api image; exits after loading).
+  # One-shot CSV/JSONL -> PostgreSQL loader (uses the built api image; exits after loading).
   # Transient job, not part of the long-running resource budget.
+  # load_seed.py exits 0 when the local-only food CSVs are absent.
   db-seed:
-    image: search-api:latest
+    build:
+      context: ./api
+      dockerfile: Dockerfile
     container_name: search-db-seed
     env_file:
       - .env
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-search}:${POSTGRES_PASSWORD:-search_dev_only}@postgres:5432/${POSTGRES_DB:-search_db}
       - DATA_DIR=/data
+      - DATASETS=${DATASETS:-products}
     volumes:
       - ./db/seed/load_seed.py:/seed/load_seed.py:ro
       - ./db/seed/load_products.py:/seed/load_products.py:ro
@@ -120,6 +124,7 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-search}:${POSTGRES_PASSWORD:-search_dev_only}@postgres:5432/${POSTGRES_DB:-search_db}
       - GRPC_PORT=50051
+      - DATASETS=${DATASETS:-products}
     depends_on:
       opensearch:
         condition: service_healthy

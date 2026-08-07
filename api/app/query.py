@@ -1,6 +1,8 @@
 import hashlib
 import re
 
+from .config import settings
+
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
 DATASETS = ("products", "food")
@@ -15,6 +17,11 @@ def normalize_query(raw: str) -> str:
 def validate_dataset(dataset: str) -> str:
     if dataset not in DATASETS:
         raise ValueError(f"dataset must be one of {DATASETS}")
+    if dataset not in settings.enabled_datasets:
+        raise ValueError(
+            f"dataset '{dataset}' is not enabled on this deployment "
+            f"(enabled: {sorted(settings.enabled_datasets)})"
+        )
     return dataset
 
 

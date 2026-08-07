@@ -25,12 +25,14 @@ async def lifespan(app: FastAPI):
     await ensure_indices()
     if settings.auto_reindex:
         stats = await get_index_stats()
-        if (
-            stats["restaurants_count"] == 0
-            or stats["dishes_count"] == 0
-            or stats["products_count"] == 0
-            or stats["brands_count"] == 0
-        ):
+        # Only the counts belonging to enabled datasets can trigger a rebuild;
+        # a disabled dataset always reports 0 and must not cause a reindex loop.
+        watched = []
+        if "food" in settings.enabled_datasets:
+            watched += [stats["restaurants_count"], stats["dishes_count"]]
+        if "products" in settings.enabled_datasets:
+            watched += [stats["products_count"], stats["brands_count"]]
+        if any(count == 0 for count in watched):
             logger.info("auto_reindex_start", **stats)
             from .reindex import reindex
 
@@ -62,7 +64,7 @@ async def health_ready() -> dict:
 @app.get("/search")
 async def search(
     q: str = Query(..., min_length=settings.query_min_length, max_length=settings.query_max_length),
-    dataset: str = Query("food"),
+    dataset: str = Query("products"),
     limit_rest: int = Query(settings.limit_restaurants, ge=1, le=20),
     limit_dish: int = Query(settings.limit_dishes, ge=1, le=20),
     limit_prod: int = Query(settings.limit_products, ge=1, le=20),

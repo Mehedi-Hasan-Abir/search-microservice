@@ -15,6 +15,14 @@ class Settings(BaseSettings):
     limit_brands: int = 2
     rate_limit_bypass: bool = False
     auto_reindex: bool = True
+    # Comma-separated datasets to serve. "products" is the public dataset shipped
+    # with the repo; "food" needs local-only source data and ES mappings, so it
+    # stays off unless explicitly enabled.
+    datasets: str = "products"
+
+    @property
+    def enabled_datasets(self) -> set[str]:
+        return {d.strip() for d in self.datasets.split(",") if d.strip()}
 
     model_config = {"env_file": ".env", "extra": "ignore"}
 

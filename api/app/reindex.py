@@ -6,6 +6,7 @@ from .search import (
     DISHES_INDEX,
     PRODUCTS_INDEX,
     RESTAURANTS_INDEX,
+    enabled_indices,
     get_client,
 )
 
@@ -74,65 +75,75 @@ async def _stream_brands(client, conn) -> int:
     return total
 
 
-async def reindex(full: bool = True) -> tuple[int, int, int, int]:
+async def reindex(full: bool = True) -> dict[str, int]:
+    """Rebuild the indices for every enabled dataset.
+
+    Returns per-index document counts. Datasets that are not enabled are
+    skipped entirely and report 0.
+    """
     client = get_client()
     conn = await _pg_conn()
+    food_on = "food" in settings.enabled_datasets
+    products_on = "products" in settings.enabled_datasets
+    counts = {"restaurants": 0, "dishes": 0, "products": 0, "brands": 0}
     try:
         if full:
-            for index in (
-                RESTAURANTS_INDEX,
-                DISHES_INDEX,
-                PRODUCTS_INDEX,
-                BRANDS_INDEX,
-            ):
+            for index in enabled_indices():
                 await client.indices.delete(index=index, ignore=[404])
         from .search import ensure_indices
 
         await ensure_indices()
 
-        rest_rows = await conn.fetch(
-            "SELECT restaurant_id, name, cuisine_type, tags, rating, is_active FROM restaurants WHERE is_active = TRUE"
-        )
-        rest_actions: list[dict] = []
-        for row in rest_rows:
-            rest_actions.append({"index": {"_index": RESTAURANTS_INDEX, "_id": row["restaurant_id"]}})
-            rest_actions.append(
-                {
-                    "restaurant_id": str(row["restaurant_id"]),
-                    "name": row["name"],
-                    "cuisine_type": row["cuisine_type"],
-                    "tags": row["tags"],
-                    "rating": float(row["rating"]),
-                    "is_active": bool(row["is_active"]),
-                }
+        if food_on:
+            rest_rows = await conn.fetch(
+                "SELECT restaurant_id, name, cuisine_type, tags, rating, is_active FROM restaurants WHERE is_active = TRUE"
             )
-        if rest_actions:
-            await _bulk_chunked(client, rest_actions)
+            rest_actions: list[dict] = []
+            for row in rest_rows:
+                rest_actions.append({"index": {"_index": RESTAURANTS_INDEX, "_id": row["restaurant_id"]}})
+                rest_actions.append(
+                    {
+                        "restaurant_id": str(row["restaurant_id"]),
+                        "name": row["name"],
+                        "cuisine_type": row["cuisine_type"],
+                        "tags": row["tags"],
+                        "rating": float(row["rating"]),
+                        "is_active": bool(row["is_active"]),
+                    }
+                )
+            if rest_actions:
+                await _bulk_chunked(client, rest_actions)
 
-        dish_rows = await conn.fetch(
-            "SELECT dish_id, restaurant_id, name, description, tags, price, popularity_score FROM dishes"
-        )
-        dish_actions: list[dict] = []
-        for row in dish_rows:
-            dish_actions.append({"index": {"_index": DISHES_INDEX, "_id": row["dish_id"]}})
-            dish_actions.append(
-                {
-                    "dish_id": str(row["dish_id"]),
-                    "restaurant_id": str(row["restaurant_id"]),
-                    "name": row["name"],
-                    "description": row["description"],
-                    "tags": row["tags"],
-                    "price": float(row["price"]),
-                    "popularity_score": float(row["popularity_score"]),
-                }
+            dish_rows = await conn.fetch(
+                "SELECT dish_id, restaurant_id, name, description, tags, price, popularity_score FROM dishes"
             )
-        if dish_actions:
-            await _bulk_chunked(client, dish_actions)
+            dish_actions: list[dict] = []
+            for row in dish_rows:
+                dish_actions.append({"index": {"_index": DISHES_INDEX, "_id": row["dish_id"]}})
+                dish_actions.append(
+                    {
+                        "dish_id": str(row["dish_id"]),
+                        "restaurant_id": str(row["restaurant_id"]),
+                        "name": row["name"],
+                        "description": row["description"],
+                        "tags": row["tags"],
+                        "price": float(row["price"]),
+                        "popularity_score": float(row["popularity_score"]),
+                    }
+                )
+            if dish_actions:
+                await _bulk_chunked(client, dish_actions)
 
-        prod_count = await _stream_products(client, conn)
-        brand_count = await _stream_brands(client, conn)
+            counts["restaurants"] = len(rest_rows)
+            counts["dishes"] = len(dish_rows)
 
-        await client.indices.refresh(index="restaurants,dishes,products,brands")
-        return len(rest_rows), len(dish_rows), prod_count, brand_count
+        if products_on:
+            counts["products"] = await _stream_products(client, conn)
+            counts["brands"] = await _stream_brands(client, conn)
+
+        indices = enabled_indices()
+        if indices:
+            await client.indices.refresh(index=",".join(indices))
+        return counts
     finally:
         await conn.close()

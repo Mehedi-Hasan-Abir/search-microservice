@@ -30,20 +30,14 @@ class AdminService(search_pb2_grpc.AdminServiceServicer):
 
     async def Reindex(self, request, context):
         logger.info("reindex_started", full=request.full)
-        rest_count, dish_count, prod_count, brand_count = await reindex(full=request.full)
-        logger.info(
-            "reindex_finished",
-            restaurants=rest_count,
-            dishes=dish_count,
-            products=prod_count,
-            brands=brand_count,
-        )
+        counts = await reindex(full=request.full)
+        logger.info("reindex_finished", **counts)
         return search_pb2.ReindexResponse(
             started=True,
-            restaurants_count=rest_count,
-            dishes_count=dish_count,
-            products_count=prod_count,
-            brands_count=brand_count,
+            restaurants_count=counts["restaurants"],
+            dishes_count=counts["dishes"],
+            products_count=counts["products"],
+            brands_count=counts["brands"],
         )
 
     async def FlushCache(self, request, context):

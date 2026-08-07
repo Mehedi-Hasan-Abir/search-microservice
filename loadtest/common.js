@@ -1,11 +1,11 @@
 export const BASE_URL = __ENV.K6_BASE_URL || "http://localhost:9080/bench";
 
-// Default dataset: "food" (backward compatible with the original scenarios).
-// Set K6_DATASET=products to target the e-commerce index.
-export const DATASET = __ENV.K6_DATASET || "food";
-export const DATASET_PARAM = DATASET === "food" ? "" : `&dataset=${DATASET}`;
+// Default dataset: the 1M-product index, the one a public checkout has.
+// Set K6_DATASET=food to target the local-only food index.
+export const DATASET = __ENV.K6_DATASET || "products";
+export const DATASET_PARAM = `&dataset=${DATASET}`;
 
-// SRS 10.3 query corpus, weighted by expected frequency (high/mid/low/typo).
+// Food query corpus, weighted by expected frequency (high/mid/low/typo).
 export const QUERIES = [
   { q: "biryani", w: 10 },
   { q: "pizza", w: 10 },

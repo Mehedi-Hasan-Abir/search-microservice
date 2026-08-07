@@ -17,7 +17,7 @@ production-ish cardinality, including genuine high-cardinality fuzzy search.
 |---|---|---|
 | Source data | UCSD Amazon 2018 metadata (Electronics + Home & Kitchen + Sports & Outdoors) | Public, real-world, multi-category; first two categories alone didn't reach 1M valid records, so a third was added |
 | Sampling | Reservoir sample to exactly 1M ASIN-deduped products, deterministic seed | Reproducible; ~1.46M raw valid records → 1M |
-| API shape | `?dataset=` param, backwarzd compatible; products returns `{products, brands}` | One API serves both datasets without breaking existing clients |
+| API shape | `?dataset=` param, backward compatible; products returns `{products, brands}` | One API serves both datasets without breaking existing clients |
 | Load-test scope | Core A–F + G (sustained high-card) + H (mixed warm/novel) | Coverage from warm baseline to pure cache-miss fuzzy storm |
 | Deployment | Local pipeline + benchmarks here; Oracle deploy deferred to the user | CI/CD path unchanged |
 
