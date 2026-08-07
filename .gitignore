@@ -12,6 +12,15 @@ data/brands.jsonl
 data/sampler.log
 data/sampler.err
 
+# Food dataset — personal source data + its ES mappings, kept local only.
+es/restaurants-index.json
+es/dishes-index.json
+
+# Spec + agent-onboarding docs — kept local, not shared publicly.
+Search_Microservice_SRS_v2_Updated.md
+SRS-v2-review-for-coding-agent.md
+CLAUDE.md
+
 # Python
 __pycache__/
 *.pyc

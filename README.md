@@ -1,22 +1,18 @@
-# Food Discovery — Search Microservice
+# Search Microservice
 
 FastAPI (public REST) + gRPC (internal admin) search microservice over OpenSearch
-(`restaurants` + `dishes` + `products` + `brands` indices), Redis cache (L1
-in-process LRU + L2 Redis), PostgreSQL as source of truth, Nginx reverse proxy
-with rate limiting.
+(`products` + `brands` indices), Redis cache (L1 in-process LRU + L2 Redis),
+PostgreSQL as source of truth, Nginx reverse proxy with rate limiting.
 
-Two datasets behind one API, selected via `?dataset=`:
-
-- `dataset=food` (default): 10,068 restaurants / 183,026 dishes.
-- `dataset=products`: 1,000,000 Amazon products / 28,965 brands (UCSD meta,
-  reservoir-sampled), with a 29,811-query high-cardinality typo corpus for
-  load testing.
+Primary dataset: **1,000,000 Amazon products / 28,965 brands** (UCSD Amazon 2018
+metadata, reservoir-sampled), with a 29,811-query high-cardinality typo corpus
+for load testing.
 
 Deployment target: Oracle Cloud Ampere A1 **2 OCPU / 12 GB** via Docker Compose.
 
-> **Operational source of truth:** `AGENTS.md` overrides the SRS where they
-> differ (hashed cache keys, resource limits, ES heap sizing, fuzziness
-> semantics, benchmark discipline). Read it before changing anything.
+> **Operational source of truth:** `AGENTS.md` overrides the original spec
+> where they differ (hashed cache keys, resource limits, ES heap sizing,
+> fuzziness semantics, benchmark discipline). Read it before changing anything.
 
 ## Architecture
 
@@ -24,7 +20,7 @@ Deployment target: Oracle Cloud Ampere A1 **2 OCPU / 12 GB** via Docker Compose.
 Client ──► Nginx :80 ──► FastAPI :8000  ──► Redis (L2 cache)
                  │  (rate limit 100r/m)        │
                  │                              ▼
-                 │                    OpenSearch (restaurants/dishes/products/brands)
+                 │                    OpenSearch (products + brands)
                  │                              ▲
                  └── /bench bypass ─────────────┘
    gRPC admin :50051 (Reindex / FlushCache / Health / Stats)
@@ -35,15 +31,14 @@ Client ──► Nginx :80 ──► FastAPI :8000  ──► Redis (L2 cache)
 
 ```bash
 cp .env.example .env          # adjust NGINX_PORT if 80/8080 are busy
-docker compose up -d --build  # postgres -> db-seed (CSV->PG) -> api (auto-index) -> nginx
-curl "http://localhost:NGINX_PORT/search?q=biryani"
+docker compose up -d --build  # postgres -> db-seed (JSONL -> PG) -> api (auto-index) -> nginx
+curl "http://localhost:NGINX_PORT/search?q=laptop"
 ```
 
-First boot: OpenSearch pulls (~2 GB), the seed loads the food CSVs
-(10,068 restaurants, 183,026 dishes) and the products JSONL (1,000,000
-products, 28,965 brands) into Postgres, then the api bulk-indexes all four
-indices into OpenSearch (~2 min for 1M docs). Subsequent boots are fast
-(volumes persist).
+First boot: OpenSearch pulls (~2 GB), `db-seed` loads the products JSONL
+(1,000,000 products, 28,965 brands) into Postgres, then the api bulk-indexes
+both indices into OpenSearch (~2 min for the 1M products). Subsequent boots
+are fast (volumes persist).
 
 ### Benchmark (resource-capped, same limits as production)
 
@@ -54,34 +49,37 @@ k6 run loadtest/scenario_b_sustained.js
 
 ## Data pipeline
 
-- `data/restaurant.csv`, `data/dish.csv` — source datasets (`pk,id,name,cuisine,tag`).
-  The `tag` column is a JSON blob: `english_tags`, `synonym_tags`,
-  `typo_mistake_tags` (typos like `cofee` that make fuzzy search effective),
-  Bangla/transliterated variants.
-- `db/seed/load_seed.py` — one-shot loader: strips restaurant branch suffixes
-  (`tehari ghar + (sector 11)` → `tehari ghar`), dedupes/lowercases tags,
-  adds dish base names as tags (`mutton boti kebab - half` → + `mutton boti kebab`),
-  filters junk cuisines (flower shops, `test*`), synthesizes the fields the
-  CSVs lack (rating, price, popularity_score) deterministically per id, and
-  assigns dishes to restaurants by stable hash.
-- `data/meta_*.json.gz` + `db/seed/prepare_products.py` — UCSD Amazon metadata
-  (Electronics / Home & Kitchen / Sports & Outdoors) parsed from Python-dict
-  literal format, normalized and reservoir-sampled to exactly 1,000,000
-  ASIN-deduped products (`data/products.jsonl`) + 28,965 brands
-  (`data/brands.jsonl`).
-- `db/seed/build_fuzzy_corpus.py` — generates the 29,811-query
-  high-cardinality typo corpus (`loadtest/corpus/highcard_fuzzy.json`) from
-  sampled product titles.
-- `db/seed/load_seed.py` + `db/seed/load_products.py` — one-shot loaders into
-  Postgres (streaming `COPY`); `db-seed` runs both.
-- `db/init.sql` — schema; `es/*-index.json` — OpenSearch mappings/analyzers
-  (synonym filter via `es/analysis/synonyms.txt`).
+1. **Sources** — UCSD Amazon 2018 metadata (`meta_Electronics.json.gz`,
+   `meta_Home_and_Kitchen.json.gz`, `meta_Sports_and_Outdoors.json.gz`, ~522 MB
+   compressed, multi-GB uncompressed). Each line is a **Python-dict literal,
+   not JSON** (single-quoted keys) — parsed with `ast.literal_eval`. Fields:
+   `asin`, `title`, `description`, `brand`, `price`, `categories`,
+   `salesRank`, `imUrl`. Records with no usable `title` are dropped.
+2. **`db/seed/prepare_products.py`** — streaming sampler/normalizer:
+   reservoir-samples exactly **1,000,000 ASIN-deduped products** (deterministic
+   seed `20260807`) across all three categories, cleans price/description,
+   extracts category keywords, and writes `data/products.jsonl` +
+   `data/brands.jsonl` (28,965 brands with product counts). ~1.46M raw unique
+   valid records → sampled to 1M.
+3. **`db/seed/build_fuzzy_corpus.py`** — generates the **29,811-query
+   high-cardinality typo corpus** `loadtest/corpus/highcard_fuzzy.json`: takes
+   the top-10K meaningful title words (stop-words removed) and mints 3 realistic
+   deterministic typo variants each (adjacent-key substitution, missing
+   character, double-letter collapse, transposition), sized ~40% in the
+   `fuzziness: AUTO` 1-edit zone (3–5 chars) / ~60% 2-edit zone (6+).
+4. **`db/seed/load_products.py`** — streaming `COPY` loader into Postgres
+   (`products` + `brands` tables) → api bulk-indexes the `products` +
+   `brands` indices. Products index store: ~538 MB.
+
+`db-seed` (one-shot compose service) runs the loaders with `data/` mounted
+read-only. `db/init.sql` holds the schema; `es/*-index.json` the OpenSearch
+mappings/analyzers (synonym filter via `es/analysis/synonyms.txt`).
 
 ## API
 
 | Endpoint | Notes |
 |---|---|
-| `GET /search?q=biryani&limit_rest=5&limit_dish=5` | Fuzzy multi-match; `dataset=food` → `{restaurants:[], dishes:[]}`, `dataset=products` → `{products:[], brands:[]}` (limits `limit_prod`/`limit_brand`); 2–100 chars; 200 with empty arrays when no match |
+| `GET /search?q=laptop&limit_prod=5&limit_brand=5` | Fuzzy multi-match; returns `{products:[], brands:[]}`; 2–100 chars; 200 with empty arrays when no match |
 | `GET /health/live`, `/health/ready` | Ready checks OpenSearch + Redis |
 | `GET /metrics` | Prometheus (`prometheus-fastapi-instrumentator`) |
 | gRPC `:50051` | `AdminService` in `api/proto/search.proto` |
@@ -107,10 +105,10 @@ docker compose exec api python -c "import grpc, search_pb2, search_pb2_grpc; ...
 ```
 api/          FastAPI app, gRPC server, Dockerfile, proto
 db/           init.sql, seed loaders, product sampler, corpus builder
-data/         restaurant.csv, dish.csv, products.jsonl, brands.jsonl (mounted read-only)
+data/         products.jsonl, brands.jsonl (mounted read-only)
 es/           index mappings + synonyms.txt
 nginx/        reverse proxy + rate limit + /bench bypass
-loadtest/     k6 scenarios A–H (SRS 10.2 + high-cardinality F/G/H)
+loadtest/     k6 scenarios A–H (baseline + high-cardinality F/G/H)
 tests/        pytest unit + Testcontainers integration (PG/Redis/OpenSearch)
 .github/      CI/CD: lint → security → tests → multi-arch build → SSH deploy
 docs/         runbook + benchmark report
