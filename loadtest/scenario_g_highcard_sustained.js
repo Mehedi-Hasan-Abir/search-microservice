@@ -2,7 +2,7 @@ import http from "k6/http";
 import { check, sleep } from "k6";
 import { BASE_URL } from "./common.js";
 
-// Scenario G: high-cardinality sustained (NFR-04 under cache-miss load).
+// Scenario G: high-cardinality sustained (the P95 target under cache-miss load).
 // 200 VUs x 1 req/s = ~200 QPS of unique typo queries -> ~0% cache hit,
 // proving the P95 < 100 ms SLA holds even when OpenSearch does the work.
 const QUERIES = JSON.parse(open("./corpus/highcard_fuzzy.json"));

@@ -2,7 +2,7 @@
 # The base docker-compose.yml already carries the AGENTS.md resource limits;
 # this overlay exists so benchmark runs are explicitly tied to the deployment
 # profile. CPU limits sum to 2.25 against 2 OCPU - intentional documented
-# oversubscription, see AGENTS.md fact #2. Do not raise limits here.
+# oversubscription, see the resource table in AGENTS.md. Do not raise limits here.
 services:
   api:
     deploy:

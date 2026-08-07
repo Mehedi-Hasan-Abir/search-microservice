@@ -2,7 +2,7 @@
 
 This document records *why* the project changed direction and *what was
 executed*, so the reasoning survives in the repo. Benchmark **results** live in
-`docs/runbook.md` Appendix A — this doc points there rather than duplicating
+[BENCHMARKS.md](BENCHMARKS.md) — this doc points there rather than duplicating
 numbers.
 
 ## Original plan
@@ -33,7 +33,8 @@ production-ish cardinality, including genuine high-cardinality fuzzy search.
    - `db/seed/load_products.py` — streaming `COPY` loader for Postgres.
    - `db/seed/build_fuzzy_corpus.py` — 29,811 unique typo queries from sampled
      titles (adjacent-key / missing-char / double-letter / transposition),
-     sized ~40% in the 3–5 char (AUTO 1-edit) zone, ~52% 6+ (AUTO 2-edit).
+     measured at ~47% in the 3–5 char (AUTO 1-edit) zone, ~52% 6+ (AUTO
+     2-edit), 1.6% under 3 chars (no fuzzy tolerance).
 3. **Schema / mappings / API**
    - `db/init.sql`: added `products` + `brands` tables.
    - `es/products-index.json`, `es/brands-index.json`: fuzzy multi-match
@@ -51,7 +52,7 @@ production-ish cardinality, including genuine high-cardinality fuzzy search.
    into OpenSearch in ~110 s; counts verified via `_count` and gRPC
    `GetIndexStats`.
 6. **Benchmarks A–H** — all run under the resource-capped compose profile,
-   0% HTTP errors. Full tables in `docs/runbook.md` Appendix A.
+   0% HTTP errors. Full tables in [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Defects found & fixed during load testing
 
@@ -67,7 +68,7 @@ production-ish cardinality, including genuine high-cardinality fuzzy search.
 Both were caught because Scenario F (30K unique queries, ~0% cache hit) is the
 first scenario that actually exercises the cache-miss path at scale.
 
-## Key results (see runbook Appendix A for the tables)
+## Key results (see [BENCHMARKS.md](BENCHMARKS.md) for the tables)
 
 - Cache-warm: **P95 3.2 ms at ~180 QPS** — sub-100 ms SLA passes with huge margin.
 - High-cardinality sustained: **P95 13 ms at 179 QPS** even on cache miss.
@@ -79,4 +80,4 @@ first scenario that actually exercises the cache-miss path at scale.
 ## Remaining / not done
 
 - Oracle Cloud deploy not yet executed (deferred to the user by choice).
-- Monitoring stack still unbudgeted (see AGENTS.md fact #9).
+- Monitoring stack still unbudgeted — reasoning in [DECISIONS.md](DECISIONS.md).

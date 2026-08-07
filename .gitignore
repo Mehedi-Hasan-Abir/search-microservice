@@ -1,22 +1,21 @@
 # Raw load-test artifacts (k6 logs/stats) — regenerate, don't commit (1.6 GB)
 loadtest/out/
 
-# Dataset CSVs — too large to commit (dish.csv = 156 MB > GitHub 100 MB limit).
-# rsync to the VM at deploy time (see docs/runbook.md §3).
+# Food dataset — personal data. Source CSVs and the OpenSearch mappings that
+# go with them stay local. The code runs without them (DATASETS=products).
 data/*.csv
+es/restaurants-index.json
+es/dishes-index.json
 
-# UCSD Amazon 2018 metadata + derived products — multi-GB, never commit.
+# UCSD Amazon 2018 metadata + derived products — multi-GB, rebuildable from
+# the pipeline in docs/DATA.md.
 data/meta_*.json.gz
 data/products.jsonl
 data/brands.jsonl
 data/sampler.log
 data/sampler.err
 
-# Food dataset — personal source data + its ES mappings, kept local only.
-es/restaurants-index.json
-es/dishes-index.json
-
-# Spec + agent-onboarding docs — kept local, not shared publicly.
+# Private spec documents — superseded publicly by docs/DECISIONS.md.
 Search_Microservice_SRS_v2_Updated.md
 SRS-v2-review-for-coding-agent.md
 CLAUDE.md

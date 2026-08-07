@@ -2,7 +2,7 @@ import http from "k6/http";
 import { check } from "k6";
 import { BASE_URL } from "./common.js";
 
-// Scenario F: high-cardinality fuzzy storm (SRS 10.2 + 20% plan).
+// Scenario F: high-cardinality fuzzy storm.
 // 30,000 unique typo queries -> ~0% L1/L2 cache hit rate, so OpenSearch does
 // real fuzzy work. 300 VU, 5 minutes, open model (unpaced).
 const QUERIES = JSON.parse(open("./corpus/highcard_fuzzy.json"));

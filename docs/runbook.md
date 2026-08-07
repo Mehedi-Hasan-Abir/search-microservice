@@ -1,196 +1,171 @@
-# Deployment Runbook — Oracle Cloud Always Free (2 OCPU / 12 GB)
+# Deployment runbook
 
-Demo-scope runbook for the Search Microservice. Read `AGENTS.md` first — the
-resource table and corrected facts there override this document where they
-differ.
+Deploying to an Oracle Cloud Always Free VM (Ampere A1, 2 OCPU / 12 GB) with
+Docker Compose.
 
----
+> **Not yet executed.** This procedure is written and reviewed but has not been
+> run against a live VM. Treat it as a considered plan, not a verified one.
+> Benchmarks in [BENCHMARKS.md](BENCHMARKS.md) *are* real, and were measured
+> locally under the same container limits this VM would impose.
 
-## 1. Provision the VM
+## 1. Provision
 
-1. Oracle Cloud Console → Compute → Instances → Create instance.
-   - Shape: **Ampere A1, 2 OCPU / 12 GB RAM** (Always Free).
-   - Region with capacity; if "Out of Capacity", retry later or fall back to
-     an AMD shape (1 OCPU / 1 GB is too small for this stack).
-   - Image: Ubuntu 22.04 LTS. Boot volume: 200 GB.
-2. Security list must expose **port 80** (public HTTP) **and port 22** (SSH —
-   required for the CI/CD deploy step; see AGENTS.md fact #7). No other ports
-   public: Redis/OpenSearch/Postgres/gRPC stay on the internal Docker network.
-3. Reserve a public IP; note the host.
+Oracle Cloud Console → Compute → Instances → Create instance.
 
-## 2. Bootstrap the VM
+- **Shape:** Ampere A1, 2 OCPU / 12 GB (Always Free). If the console says "Out of
+  capacity", retry later — this is common. The AMD free shape (1 OCPU / 1 GB) is
+  too small for this stack.
+- **Image:** Ubuntu 22.04 LTS, 200 GB boot volume.
+- **Ports:** open **80** (public HTTP) and **22** (SSH). Nothing else. Redis,
+  OpenSearch, Postgres, and gRPC stay on the internal Docker network.
+
+Port 22 is not optional — the CI/CD pipeline deploys over SSH. Without it the
+pipeline cannot reach the VM at all.
+
+The 4 OCPU / 24 GB tier is gone; Oracle cut it from the free plan in June 2026.
+The resource budget assumes 2 OCPU / 12 GB.
+
+## 2. Bootstrap
 
 ```bash
 ssh ubuntu@<VM_IP>
 sudo apt update && sudo apt install -y docker.io docker-compose-v2 git
-sudo usermod -aG docker ubuntu   # re-login after
+sudo usermod -aG docker ubuntu    # log out and back in for this to apply
 ```
 
-## 3. First deploy (manual, or via CI/CD)
+## 3. First deploy
 
 ```bash
 ssh ubuntu@<VM_IP>
 git clone <repo-url> /opt/search-microservice && cd /opt/search-microservice
 cp .env.example .env
-# edit .env: NGINX_PORT=80 (default), secrets in POSTGRES_PASSWORD
-# data/*.jsonl must be present (rsync from dev box if not committed):
-rsync -avz ./data/ ubuntu@<VM_IP>:/opt/search-microservice/data/
+```
+
+Edit `.env`: set `NGINX_PORT=80` and a real `POSTGRES_PASSWORD`. Never commit
+this file.
+
+The repo contains no product data. Copy the generated files across — only the
+products files, not the whole directory:
+
+```bash
+rsync -avz data/products.jsonl data/brands.jsonl \
+  ubuntu@<VM_IP>:/opt/search-microservice/data/
+```
+
+Then:
+
+```bash
 docker compose up -d --build
 ```
 
-First boot sequence (check with `docker compose ps` / `docker compose logs -f`):
+Startup order, observable with `docker compose ps`:
 
-1. `postgres` — runs `db/init.sql` on fresh volume, then healthy.
-2. `db-seed` — one-shot; loads the JSONL into Postgres, exits 0.
-3. `api` — waits for seed, ensures indices, bulk-indexes if empty
-   (~2–5 min for 1M docs), then serves.
-4. `nginx` — waits for api health, publishes port 80.
+1. `postgres` — runs `db/init.sql` on a fresh volume, becomes healthy
+2. `db-seed` — one-shot, `COPY`s the JSONL into Postgres, exits 0
+3. `api` — waits for the seed, creates indices, bulk-indexes (~2–5 min for 1M
+   docs), then serves
+4. `nginx` — waits for API health, publishes port 80
 
 Smoke test:
 
 ```bash
-curl "http://<VM_IP>/search?q=laptop"
 curl "http://<VM_IP>/health/ready"
+curl "http://<VM_IP>/search?q=lapotp"
 ```
 
 ## 4. CI/CD
 
-`.github/workflows/ci.yml`: lint (ruff/black/mypy) → security (bandit,
-pip-audit) → unit + Testcontainers integration → multi-arch (amd64/arm64)
-build → push ghcr.io → SSH deploy (`docker compose pull && up -d`).
+[.github/workflows/ci.yml](../.github/workflows/ci.yml): lint (ruff, black,
+mypy) → security scan (bandit, pip-audit) → unit + integration tests
+(Testcontainers) → multi-arch image build (amd64 + arm64) → push to ghcr.io →
+deploy over SSH.
 
-GitHub repo secrets required:
+Multi-arch matters here: Ampere A1 is ARM64, while CI runners and most dev
+machines are x86. A single-arch image would build fine and fail to run on the
+target.
+
+To enable automatic deployment, set these repository secrets:
 
 | Secret | Value |
 |---|---|
 | `ORACLE_VM_HOST` | VM public IP |
 | `ORACLE_VM_USER` | `ubuntu` |
-| `ORACLE_VM_SSH_KEY` | deploy key (private) |
+| `ORACLE_VM_SSH_KEY` | deploy key, private half |
 
-**Deploys are not zero-downtime** (single api replica, static Nginx upstream):
-expect a brief connection gap during container recreation. This is documented
-in AGENTS.md fact #6 — don't claim or test for zero-downtime.
+…and set the repository variable `DEPLOY_ENABLED` to `true`. Until then the
+deploy job is skipped rather than failed, so CI stays green without a configured
+target.
+
+**Deploys are not zero-downtime.** One API container behind a static Nginx
+upstream means a brief connection gap while the container is recreated. Closing
+it needs a second replica and a round-robin upstream — see
+[DECISIONS.md](DECISIONS.md).
 
 ## 5. Operations
 
 ```bash
-docker compose ps                      # health
-docker compose logs -f api nginx       # structured JSON logs
+docker compose ps                    # health
+docker compose logs -f api nginx     # structured JSON logs
+```
+
+Admin operations run over gRPC from inside the network:
+
+```bash
 docker compose exec api sh -c 'python - <<EOF
 import grpc, search_pb2, search_pb2_grpc
 s = search_pb2_grpc.AdminServiceStub(grpc.insecure_channel("localhost:50051"))
 print(s.GetIndexStats(search_pb2.GetIndexStatsRequest()))
-print(s.Reindex(search_pb2.ReindexRequest(full=True)))   # manual re-index
+print(s.Reindex(search_pb2.ReindexRequest(full=True)))
 print(s.FlushCache(search_pb2.FlushCacheRequest()))
 EOF'
 ```
 
-- **Re-index on data change:** gRPC `Reindex` (FR-08). Source data changes go
-  into Postgres first (source of truth), then re-index — search results are a
-  derived view.
-- **Cache:** 5-min TTL self-heals; `FlushCache` for manual invalidation.
-  Redis has no persistence (AGENTS.md fact #8) — losing it is fine.
-- **Backups:** Postgres volume on boot disk; ES index is rebuildable from
-  `db-seed` + `Reindex`; weekly Oracle console snapshot of the boot volume.
-- **Monitoring:** Prometheus/Grafana stack is **not budgeted yet** (AGENTS.md
-  fact #9). Before adding it, size it against the ~4.9 GB headroom and add a
-  row to the resource table.
+**Changing data.** Write to Postgres first — it is the source of truth — then
+`Reindex`. Search results are a derived view, so the index can always be
+rebuilt.
+
+**Cache.** The 5-minute TTL self-heals stale entries; `FlushCache` forces it.
+Redis has no persistence, so losing it costs nothing but a slower next request.
+
+**Backups.** The Postgres volume lives on the boot disk; a weekly Oracle console
+snapshot covers it. The OpenSearch index needs no backup — it is rebuildable
+from Postgres via `Reindex`.
+
+**Monitoring.** No Prometheus/Grafana stack is deployed. It would need 1.5–2.5 GB
+against ~4.9 GB of headroom, and the reasoning is in
+[DECISIONS.md](DECISIONS.md). The app already exposes `/metrics` and structured
+logs, so the data is there when the stack is.
 
 ## 6. Load testing
 
+Run these from a dev machine, not the VM — a load generator competing with the
+service for 2 OCPUs measures the generator.
+
 ```bash
-# on a dev machine, NOT the VM (benchmark procedure)
 docker compose -f docker-compose.yml -f docker-compose.bench.yml up -d
-k6 run loadtest/scenario_a_baseline.js
-k6 run loadtest/scenario_b_sustained.js      # ~200 QPS, p95 < 100ms
-k6 run loadtest/scenario_c_stress.js         # ceiling, not an SLA
-k6 run loadtest/scenario_d_cold_start.js     # redis-cli FLUSHALL first
-k6 run loadtest/scenario_e_fuzzy_storm.js
-k6 run loadtest/scenario_f_highcard_fuzzy.js # 30K unique typos, ~0% cache hit
-k6 run loadtest/scenario_g_highcard_sustained.js # 200 QPS paced on the 30K corpus
-k6 run loadtest/scenario_h_mixed.js          # 80% warm + 20% high-cardinality
+k6 run loadtest/scenario_b_sustained.js
 ```
 
-Local runs MUST use the same resource limits as production (the base compose
-file already carries them — see AGENTS.md fact #5). Benchmark traffic goes
-through the `/bench` Nginx path (bypasses the 100 req/min public limit).
+The overlay applies the production resource limits explicitly. Benchmark traffic
+goes through Nginx's `/bench` path, which bypasses the 100 req/min public rate
+limit — otherwise you measure the rate limiter.
 
----
+Scenarios and results: [BENCHMARKS.md](BENCHMARKS.md).
 
-# Appendix A — Benchmark Report (local, resource-capped 2 OCPU / 12 GB profile)
+## Troubleshooting
 
-> Re-run and verified in full on the working machine, 2026-08-07. The previous
-> numbers in this appendix came from an unverified laptop run and were
-> discarded. This report replaces them. Raw artifacts (k6 JSON export, raw
-> metrics stream, per-container stats CSV, console logs) are under
-> `loadtest/out/<scenario>.*` and were generated on this machine.
+**`api` never becomes healthy.** Check `docker compose logs api`. Most likely
+OpenSearch isn't up yet — it takes ~60 s on first boot and the API waits on its
+health check.
 
-## A.0 Environment (verified during this run)
+**Empty search results, healthy stack.** The indices are empty. Confirm
+`db-seed` exited 0 (`docker compose logs db-seed`) and that `data/*.jsonl` is
+actually present on the VM.
 
-| Attribute | Value |
-|---|---|
-| Host | AMD Ryzen 7 5700X, 8C/16T, 32 GB — Windows + Docker Desktop 29.6.1 |
-| Docker VM | 10 GB RAM / 6 CPU allocated to the Linux VM |
-| Stack | OpenSearch 2.14.0, Redis 7.2.4-alpine, PG 16.3-alpine, Nginx 1.27-alpine, k6 v2.1.0 |
-| Dataset | 1,000,000 products / 28,965 brands (UCSD Amazon meta, sampled), verified via `_count` |
-| Resource caps | `deploy.resources.limits` applied and **verified** via `docker inspect` (api 0.5 CPU/1 GB, ES 1.0/3.5 GB, PG 0.25/1 GB, Redis 0.25/512 MB, nginx 0.25/128 MB) |
+**OpenSearch OOM-killed.** Heap is set to 1792 MB against a 3.5 GB container
+limit. If you raise the limit, keep heap at ~50% — Lucene needs the other half
+for page cache.
 
-## A.1 Benchmark (1,000,000 products / 28,965 brands)
-
-The UCSD Amazon metadata (Electronics, Home & Kitchen, Sports & Outdoors) was
-normalized and reservoir-sampled to exactly 1,000,000 ASIN-deduped products;
-the high-cardinality corpus is 29,811 unique typo-mangled queries generated
-from product titles. Products index store size: 538 MB.
-
-### Results (all runs: 0% HTTP errors)
-
-| Scenario | VUs | Throughput | P50 | P90 | P95 | P99 | Max | Notes |
-|---|---|---|---|---|---|---|---|---|
-| A — Baseline | 50 | 43.5 QPS | 1.90 ms | 2.47 ms | 2.69 ms | 3.32 ms | 54.3 ms | warm cache |
-| B — Sustained | 200 | 179.5 QPS | 1.75 ms | 2.69 ms | **3.17 ms** | 4.96 ms | 67.4 ms | **P95 < 100 ms ✓** |
-| C — Stress ceiling | 1000 | 1046 QPS | 894 ms | 1.09 s | 1.19 s | 1.40 s | 1.70 s | api CPU-saturated; ceiling, not SLA |
-| D — Cold start | 500 | 1045 QPS | 402 ms | 517 ms | 604 ms | 815 ms | 1.40 s | Redis flushed + api restarted (L1 cleared) |
-| E — Fuzzy storm | 300 | 982 QPS | 290 ms | 398 ms | 495 ms | 604 ms | 1.00 s | cache-warm product typos |
-| F — High-card fuzzy | 300 | 594 QPS | 399 ms | 779 ms | **1.20 s** | 1.69 s | 2.10 s | 30K unique typos, ~0% cache hit — first real ES fuzzy cost |
-| G — High-card sustained | 200 | 179 QPS | 2.61 ms | 9.63 ms | **13.1 ms** | 70.5 ms | 377 ms | **P95 < 100 ms ✓ even on cache-miss after corpus repeats** |
-| H — Mixed (80/20) | 300 | 716 QPS | 341 ms | 602 ms | 794 ms | 1.10 s | 2.10 s | realistic warm+novel mix |
-
-### Findings
-
-1. **Cache-hit latency is sub-3 ms**: A/B P95s (2.69 ms / 3.17 ms) — serving
-   pre-serialized cached JSON dominates the cost, and the L1 LRU absorbs
-   repeated queries before they reach Redis or OpenSearch.
-2. **The 1M-doc index is cheap on cache miss** once the L1 absorbs repeats:
-   scenario G (200 VU × 1/s over the 30K corpus) held **P95 13 ms at 179 QPS**
-   — the 100 ms SLA survives even when Redis/ES must answer.
-3. **ES fuzzy cost only shows under sustained novelty.** Scenario F (300 VU
-   unpaced over 30K unique queries, ~0% cache hit) is where OpenSearch does
-   real fuzzy work: P95 1.2 s at 594 QPS. Scenarios A–E reuse a tiny warm query
-   corpus that the L1 LRU absorbs, so ES is never the cost driver there.
-4. **The api 0.5-CPU cap is still the ceiling** (C: 1046 QPS, api CPU-bound;
-   ES/Redis/PG idle throughout).
-5. **Two defects found and fixed during scenario F:**
-   - `cache.py` `cache_get_raw` counted cached results via a hard-coded field
-     name; product cache entries (which use `products`/`brands`) raised
-     `KeyError` on every Redis hit → 69.5% failure rate. Fixed to count any
-     list-valued fields.
-   - Redis async pool `max_connections=50` was too small for 300 concurrent VUs
-     doing ~0%-cache-hit GETs (`Too many connections`) → raised to 1000.
-   Both fixed on the api image; F re-ran to 0% errors (figures above).
-6. **Products index is 538 MB store (513 MB primary)**, comfortably inside the
-   3.5 GB ES container with 1.75 GB heap — matches the A.0 sizing assumption.
-
-### Stable configuration
-
-| Parameter | Value |
-|---|---|
-| Max sustainable QPS (warm, p95 < 100 ms) | ~200 QPS target: pass (P95 3.2 ms at ~180 QPS) |
-| High-cardinality SLA | P95 13 ms @ 179 QPS; P95 1.2 s @ 594 QPS novel-query storm |
-| api CPU ceiling capacity | ~1046 QPS max sustained (queuing beyond; P95 ~1.2 s) |
-| FastAPI workers | 1 (`UVICORN_WORKERS=1`) |
-| ES heap | 1792m (≤ 50% of 3.5g limit) |
-| Redis maxmemory | 400mb, `allkeys-lru`, no persistence |
-| Index store size | 538 MB (1M products) |
-| Redis pool | `max_connections=1000` (raised from 50 for concurrent cache-miss GETs) |
-| Cache | L1 LRU 256 + L2 Redis TTL 300 s, hashed keys |
-| Public rate limit | 100 r/min per IP (burst 20) |
+**Port 80 refused from outside.** Oracle security lists are separate from the
+VM's own firewall. Check both the console's ingress rules and `iptables` on
+Ubuntu.

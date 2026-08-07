@@ -1,78 +1,100 @@
-# AGENTS.md — Search Microservice
+# AGENTS.md
 
-> Read this file first, every session. It is the operational source of truth. `docs/runbook.md` carries deployment and benchmark details — read it for background, but where it conflicts with this file, **this file wins**. If you find a new conflict not listed below, stop and flag it rather than silently picking a side.
+Working rules for this repo. Human readers want [README.md](README.md) — this
+file is the short list of constraints that are easy to get wrong. The reasoning
+behind each one is in [docs/DECISIONS.md](docs/DECISIONS.md); don't re-explain it
+here or elsewhere, link to it.
 
-## Project in one paragraph
+If you find a conflict between this file and another doc, stop and flag it rather
+than silently picking a side.
 
-FastAPI (public REST) + gRPC (internal admin) microservice over OpenSearch
-(`products` + `brands` indices), Redis cache, PostgreSQL as source of truth,
-Nginx reverse proxy. Deployment target: Oracle Cloud Ampere A1, **2 OCPU / 12GB RAM**, Docker Compose. Not Kubernetes. Not 4 OCPU/24GB — that tier was cut by Oracle in June 2026.
+## Commands
 
-## Corrected facts
+```bash
+docker compose up -d --build                                            # full stack
+docker compose -f docker-compose.yml -f docker-compose.bench.yml up -d  # benchmark profile
+pytest tests -m "not integration"                                       # unit
+pytest tests -m integration                                             # Testcontainers
+ruff check api tests db/seed && black --check api tests db/seed && mypy api
+k6 run loadtest/<scenario>.js
+```
 
-1. **Cache key = hash of the normalized query + dataset namespace, not raw text.**
-   `search:{dataset}:{sha256(normalized_query)}:{limit_a}:{limit_b}`
-   Never use raw normalized query text as the key — it collides for queries beyond 50 chars against the 100-char max. The `dataset` prefix keeps the two datasets from sharing cache entries.
+Lint, format, and type-check must pass before a change counts as done.
 
-2. **Resource limits — hard ceiling, 2 OCPU / 12GB target:**
+## Constraints
 
-   | Service | RAM limit | CPU limit |
-   |---|---|---|
-   | elasticsearch | 3.5g | 1.0 |
-   | postgres | 1g | 0.25 |
-   | redis | 512m | 0.25 |
-   | api (fastapi + grpc) | 1g | 0.5 |
-   | nginx | 128m | 0.25 |
+**Resource limits.** Hard ceiling for the 2 OCPU / 12 GB target:
 
-   CPU limits sum to 2.25 against 2 OCPU available — this is intentional documented oversubscription, not a mistake. Don't "fix" it by raising limits further; containers will throttle each other under simultaneous full load, which is expected.
+| Service | RAM | CPU |
+|---|---|---|
+| opensearch | 3.5g | 1.0 |
+| postgres | 1g | 0.25 |
+| redis | 512m | 0.25 |
+| api (FastAPI + gRPC) | 1g | 0.5 |
+| nginx | 128m | 0.25 |
 
-3. **Elasticsearch heap ≤ 50% of its container memory limit.** With a 3.5g container: `OPENSEARCH_JAVA_OPTS=-Xms1792m -Xmx1792m`, not 3g. This is Elastic's own guidance — Lucene needs OS page cache headroom, not just JVM heap.
+CPU sums to 2.25 against 2 available. The oversubscription is deliberate — don't
+"fix" it by raising limits. Adding a service means adding a row here and checking
+it still fits.
 
-4. **`fuzziness: AUTO` real behavior** (OpenSearch default `AUTO:3,6`): 0 edits for 1–2 char terms, 1 edit for 3–5 chars, 2 edits for 6+ chars. The 2-char minimum query therefore gets zero fuzzy tolerance — that's correct behavior, not something to work around.
+**OpenSearch heap stays ≤50% of its container limit** —
+`OPENSEARCH_JAVA_OPTS=-Xms1792m -Xmx1792m` for a 3.5g container.
 
-5. **Local benchmarking must use the same resource limits as row 2**, regardless of host hardware. A dev laptop is not 2 OCPU/12GB — apply the same `deploy.resources.limits` locally (or `docker-compose.bench.yml` overlay), or benchmark numbers don't transfer to the real deployment.
+**Benchmarks run with these limits applied**, on any host. Numbers from an
+uncapped run don't transfer to the VM and shouldn't be published.
 
-6. **No true zero-downtime deploy** exists with a single FastAPI container behind a static Nginx upstream. `docker-compose pull && up -d` causes a brief connection gap during container recreation. Don't claim or test for zero-downtime unless a second replica + Nginx round-robin is actually added.
+**Cache keys are hashed**, never raw query text:
+`search:{dataset}:{sha256(normalized_query)}:{limit_a}:{limit_b}`
 
-7. **Port 22 (SSH) stays open** on the Oracle Cloud security list, in addition to public port 80 — required for the CI/CD deploy step to reach the VM at all.
+**Redis has no persistence.** Don't enable AOF or RDB. Postgres is the source of
+truth; losing the cache is expected and fine.
 
-8. **Redis runs with no persistence.** Don't enable AOF or RDB durability. Postgres is the source of truth; Redis is a disposable cache; losing it on restart is fine and expected.
+**No zero-downtime deploy exists** with one API replica behind a static Nginx
+upstream. Don't claim or test for it.
 
-9. **Monitoring stack (Prometheus/Grafana/exporters) has no resource budget yet.** Before adding it, size it against remaining RAM headroom (~4.9GB minus whatever's already running) and add a row to table 2 above.
+**Port 22 stays open** on the Oracle security list alongside port 80 — CI/CD
+deploys over SSH.
+
+**The gRPC contract lives in [api/proto/search.proto](api/proto/search.proto)**,
+not inline in Python.
+
+**`fuzziness: AUTO` is `AUTO:3,6`** — 0 edits at 1–2 chars, 1 at 3–5, 2 at 6+.
+The 2-char minimum query gets no fuzzy tolerance. Don't write tests against any
+other description of it.
+
+**Monitoring has no resource budget.** Size it against remaining headroom and add
+a table row before deploying it.
+
+**Deployment target is Docker Compose on Oracle Ampere A1, 2 OCPU / 12 GB.** Not
+Kubernetes. Not 4 OCPU / 24 GB — Oracle cut that tier in June 2026.
 
 ## Datasets
 
-One API, two datasets selected via `?dataset=`, both backed by Postgres and
-OpenSearch:
+`DATASETS` selects which are active; default `products`. `?dataset=` picks one
+per request.
 
-- `dataset=products` (the primary demo dataset): **1,000,000 products /
-  28,965 brands**, sampled from UCSD Amazon 2018 metadata
-  (`data/meta_*.json.gz` → `db/seed/prepare_products.py` →
-  `data/products.jsonl` + `data/brands.jsonl`). Mappings in
-  `es/products-index.json` + `es/brands-index.json`.
-- A second, **local-only** dataset is also supported via `dataset=` (its
-  source data and ES mappings are gitignored and stay local) — never commit
-  `data/*.csv`, or the gitignored ES mapping files under `es/` that correspond
-  to it. See `.gitignore`.
+| Dataset | Indices | Data |
+|---|---|---|
+| `products` | `products`, `brands` | 1M products / 28,965 brands, rebuildable — see [docs/DATA.md](docs/DATA.md) |
+| `food` | `restaurants`, `dishes` | **local-only, gitignored** |
 
-## Build & run
+The food dataset's source CSVs and mappings (`data/*.csv`,
+`es/restaurants-index.json`, `es/dishes-index.json`) are private. Never commit
+them.
 
-```
-docker compose up -d --build                                          # full stack
-docker compose -f docker-compose.yml -f docker-compose.bench.yml up -d # local benchmark (resource-capped, see fact #5)
-pytest                                                                  # unit + integration (Testcontainers for PG/Redis/ES)
-k6 run loadtest/<scenario>.js                                          # load test scenarios, see docs/runbook.md
-```
+Code must keep working when they're absent: skip disabled datasets instead of
+raising, and mark tests that need the private mappings `skipif`.
 
 ## Conventions
 
-- Python 3.11+, FastAPI (async/await throughout — no blocking calls in request handlers), grpcio for the admin service
-- Lint/format/type-check: `ruff`, `black`, `mypy` — must pass before any commit is considered done
-- Structured JSON logs via `structlog`; fields: `timestamp`, `level`, `service`, `trace_id`, `query`, `latency_ms`, `cache_hit`, `results_count`
-- Secrets via `.env` only, never committed; production path is Vault/OCI Secrets, not implemented in demo scope
+- Python 3.11+, async throughout — no blocking calls in request handlers
+- `structlog` JSON logs with `timestamp`, `level`, `service`, `trace_id`,
+  `query`, `latency_ms`, `cache_hit`, `results_count`
+- Secrets in `.env` only, never committed
 
 ## Don't
 
-- Don't restate the "Corrected facts" differently in code comments, READMEs, or other docs. If it needs explaining, link back to this file — don't re-describe it.
-- Don't add new infrastructure components without adding a corresponding row to the resource-limit table in fact #2, and checking it fits.
-- Don't invent a gRPC `.proto` contract inline in Python code — define it as an actual `.proto` file.
+- Don't restate the constraints above in code comments or other docs — link here
+  or to [docs/DECISIONS.md](docs/DECISIONS.md).
+- Don't cite the private SRS from tracked files. Anyone who clones this repo
+  doesn't have it, so `FR-xx` references are dead ends.

@@ -8,7 +8,7 @@ from .config import settings
 
 _pool: aioredis.Redis | None = None
 
-# L1 in-process LRU (SRS 9.1): absorbs repeated queries before the Redis hop.
+# L1 in-process LRU: absorbs repeated queries before the Redis hop.
 L1_MAX = 256
 _l1: OrderedDict[str, tuple[float, str, int]] = OrderedDict()
 

@@ -2,7 +2,7 @@ import http from "k6/http";
 import { check, sleep } from "k6";
 import { BASE_URL, DATASET_PARAM, randomQuery, checkOk } from "./common.js";
 
-// SRS 10.2 Scenario B: ~200 QPS arrival rate (200 VUs x 1 req/s).
+// Scenario B: ~200 QPS arrival rate (200 VUs x 1 req/s).
 export const options = {
   stages: [
     { duration: "30s", target: 200 },

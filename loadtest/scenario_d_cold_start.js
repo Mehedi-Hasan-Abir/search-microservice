@@ -2,7 +2,7 @@ import http from "k6/http";
 import { check } from "k6";
 import { BASE_URL, DATASET_PARAM, randomQuery, checkOk } from "./common.js";
 
-// Precondition: redis-cli FLUSHALL before running (SRS 10.2 Scenario D).
+// Precondition: redis-cli FLUSHALL and restart the api (clears the L1 LRU too).
 export const options = {
   stages: [
     { duration: "30s", target: 500 },

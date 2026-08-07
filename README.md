@@ -1,118 +1,148 @@
 # Search Microservice
 
-FastAPI (public REST) + gRPC (internal admin) search microservice over OpenSearch
-(`products` + `brands` indices), Redis cache (L1 in-process LRU + L2 Redis),
-PostgreSQL as source of truth, Nginx reverse proxy with rate limiting.
+A fuzzy search API over **1,000,000 real Amazon products**, built to run on a
+free-tier cloud VM (2 CPU, 12 GB RAM). It answers a typical query in **3 ms**,
+and in **13 ms** when the query has never been seen before.
 
-Primary dataset: **1,000,000 Amazon products / 28,965 brands** (UCSD Amazon 2018
-metadata, reservoir-sampled), with a 29,811-query high-cardinality typo corpus
-for load testing.
-
-Deployment target: Oracle Cloud Ampere A1 **2 OCPU / 12 GB** via Docker Compose.
-
-> **Operational source of truth:** `AGENTS.md` overrides the original spec
-> where they differ (hashed cache keys, resource limits, ES heap sizing,
-> fuzziness semantics, benchmark discipline). Read it before changing anything.
-
-## Architecture
+The interesting part isn't the search itself — it's keeping it fast inside a
+small resource budget, and enforcing that budget while benchmarking instead of
+assuming it.
 
 ```
-Client ──► Nginx :80 ──► FastAPI :8000  ──► Redis (L2 cache)
-                 │  (rate limit 100r/m)        │
-                 │                              ▼
-                 │                    OpenSearch (products + brands)
-                 │                              ▲
-                 └── /bench bypass ─────────────┘
-   gRPC admin :50051 (Reindex / FlushCache / Health / Stats)
-   PostgreSQL :5432 (source of truth, seeded from data/*.jsonl)
+GET /search?q=lapotp        ← note the typo
+{
+  "products": [ { "title": "HP 15.6\" Laptop ...", "brand": "HP", "score": 18.7 }, ... ],
+  "brands":   [ { "brand": "Laptop Bags Direct", "product_count": 41 }, ... ]
+}
 ```
 
-## Quickstart
+## Measured results
+
+Every number below was produced with the container CPU and RAM limits already
+applied, so they reflect the target VM rather than the 8-core desktop that ran
+them. All runs had 0% HTTP errors.
+
+| What was tested | Load | Throughput | P95 latency |
+|---|---|---|---|
+| Repeat queries (cache warm) | 200 users | 180 req/s | **3.2 ms** |
+| Unseen typo queries, paced | 200 users | 179 req/s | **13 ms** |
+| Unseen typo queries, unthrottled | 300 users | 594 req/s | 1.2 s |
+| Absolute ceiling | 1000 users | 1046 req/s | 1.2 s |
+
+The target was P95 under 100 ms at roughly 200 req/s. It passes with about 30x
+margin warm, and 7x margin on queries that miss every cache layer.
+
+Full tables, method, and the two bugs the load tests exposed are in
+[docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+
+## How it works
+
+```
+                    ┌──────────────────────────────┐
+  client ──► nginx ─┤ rate limit 100/min per IP    │
+              :80   └──────────────┬───────────────┘
+                                   ▼
+                            FastAPI  :8000 ──────► gRPC :50051 (admin)
+                                   │
+                    ┌──────────────┼──────────────┐
+                    ▼              ▼              ▼
+              L1 LRU cache    Redis (L2)     OpenSearch
+              (in-process)    5 min TTL      products + brands
+                                                  ▲
+                                            PostgreSQL
+                                        (source of truth)
+```
+
+A request walks this path:
+
+1. **Nginx** applies the per-IP rate limit, then forwards to FastAPI.
+2. **Normalize** the query (lowercase, trim, strip control characters) and hash
+   it into a cache key.
+3. **L1 cache** — a 256-entry in-process LRU. A hit returns the stored JSON
+   string as-is, with no re-serialization.
+4. **L2 cache** — Redis, 5-minute TTL. Redis stores nothing durably; Postgres is
+   the source of truth, so losing Redis costs speed and nothing else.
+5. **OpenSearch** — on a miss, one fuzzy `multi_match` per index, both fired
+   concurrently. Field boosts favour titles over descriptions.
+6. Store the result in both cache layers and return it.
+
+Postgres is never in the read path. It holds the canonical rows; OpenSearch is a
+derived view, rebuilt by the admin `Reindex` call.
+
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers index design, why the cache
+key is hashed, and how fuzzy matching actually behaves.
+
+## Run it
 
 ```bash
-cp .env.example .env          # adjust NGINX_PORT if 80/8080 are busy
-docker compose up -d --build  # postgres -> db-seed (JSONL -> PG) -> api (auto-index) -> nginx
-curl "http://localhost:NGINX_PORT/search?q=laptop"
+git clone <repo-url> && cd search-microservice
+cp .env.example .env
+docker compose up -d --build
+curl "http://localhost:8080/search?q=lapotp"
 ```
 
-First boot: OpenSearch pulls (~2 GB), `db-seed` loads the products JSONL
-(1,000,000 products, 28,965 brands) into Postgres, then the api bulk-indexes
-both indices into OpenSearch (~2 min for the 1M products). Subsequent boots
-are fast (volumes persist).
-
-### Benchmark (resource-capped, same limits as production)
+The repo ships **no product data** — the source dumps are multi-gigabyte. On a
+fresh clone the stack starts healthy with empty indices and returns empty result
+arrays. To search real data, build the dataset first:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.bench.yml up -d
-k6 run loadtest/scenario_b_sustained.js
+python db/seed/prepare_products.py     # sample 1M products from the UCSD dump
+python db/seed/build_fuzzy_corpus.py   # generate the 29,811-query typo corpus
+docker compose up -d --build           # seeds Postgres, then indexes
 ```
 
-## Data pipeline
+[docs/DATA.md](docs/DATA.md) has the download links and what each step does.
 
-1. **Sources** — UCSD Amazon 2018 metadata (`meta_Electronics.json.gz`,
-   `meta_Home_and_Kitchen.json.gz`, `meta_Sports_and_Outdoors.json.gz`, ~522 MB
-   compressed, multi-GB uncompressed). Each line is a **Python-dict literal,
-   not JSON** (single-quoted keys) — parsed with `ast.literal_eval`. Fields:
-   `asin`, `title`, `description`, `brand`, `price`, `categories`,
-   `salesRank`, `imUrl`. Records with no usable `title` are dropped.
-2. **`db/seed/prepare_products.py`** — streaming sampler/normalizer:
-   reservoir-samples exactly **1,000,000 ASIN-deduped products** (deterministic
-   seed `20260807`) across all three categories, cleans price/description,
-   extracts category keywords, and writes `data/products.jsonl` +
-   `data/brands.jsonl` (28,965 brands with product counts). ~1.46M raw unique
-   valid records → sampled to 1M.
-3. **`db/seed/build_fuzzy_corpus.py`** — generates the **29,811-query
-   high-cardinality typo corpus** `loadtest/corpus/highcard_fuzzy.json`: takes
-   the top-10K meaningful title words (stop-words removed) and mints 3 realistic
-   deterministic typo variants each (adjacent-key substitution, missing
-   character, double-letter collapse, transposition), sized ~40% in the
-   `fuzziness: AUTO` 1-edit zone (3–5 chars) / ~60% 2-edit zone (6+).
-4. **`db/seed/load_products.py`** — streaming `COPY` loader into Postgres
-   (`products` + `brands` tables) → api bulk-indexes the `products` +
-   `brands` indices. Products index store: ~538 MB.
+## Where to look
 
-`db-seed` (one-shot compose service) runs the loaders with `data/` mounted
-read-only. `db/init.sql` holds the schema; `es/*-index.json` the OpenSearch
-mappings/analyzers (synonym filter via `es/analysis/synonyms.txt`).
+| If you want to see... | Read |
+|---|---|
+| Why the design is shaped this way | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| Performance numbers and method | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) |
+| Spec bugs caught before coding | [docs/DECISIONS.md](docs/DECISIONS.md) |
+| How the 1M rows were produced | [docs/DATA.md](docs/DATA.md) |
+| Deploying and operating it | [docs/runbook.md](docs/runbook.md) |
+
+Code worth skimming: [api/app/search.py](api/app/search.py) (query building),
+[api/app/cache.py](api/app/cache.py) (two-tier cache),
+[api/app/main.py](api/app/main.py) (endpoints and startup),
+[loadtest/](loadtest/) (k6 scenarios A–H).
 
 ## API
 
-| Endpoint | Notes |
+| Endpoint | Purpose |
 |---|---|
-| `GET /search?q=laptop&limit_prod=5&limit_brand=5` | Fuzzy multi-match; returns `{products:[], brands:[]}`; 2–100 chars; 200 with empty arrays when no match |
-| `GET /health/live`, `/health/ready` | Ready checks OpenSearch + Redis |
-| `GET /metrics` | Prometheus (`prometheus-fastapi-instrumentator`) |
-| gRPC `:50051` | `AdminService` in `api/proto/search.proto` |
+| `GET /search?q=…&limit_prod=5&limit_brand=5` | Fuzzy search. Queries are 2–100 chars. No match returns 200 with empty arrays, not 404. |
+| `GET /health/live` | Process is up. |
+| `GET /health/ready` | OpenSearch and Redis are both reachable. |
+| `GET /metrics` | Prometheus format. |
+| gRPC `:50051` | Admin: `Reindex`, `FlushCache`, `GetIndexStats`, `Health`. Internal network only — see [api/proto/search.proto](api/proto/search.proto). |
 
-## Caching
+## Stack
 
-Key = `search:{dataset}:{sha256(normalized_query)}:{limits}` (hashed — never
-raw query text, namespaced per dataset). L1 in-process LRU (256 entries) → L2
-Redis (5-min TTL, `allkeys-lru`, no persistence — Redis is disposable,
-Postgres is the truth). Cache hit serves the pre-serialized JSON string
-without re-parsing.
-
-## Operations
-
-```bash
-docker compose logs -f api            # structured JSON: trace_id, query, latency_ms, cache_hit, results_count
-docker exec search-redis redis-cli FLUSHALL   # cold-start benchmark precondition
-docker compose exec api python -c "import grpc, search_pb2, search_pb2_grpc; ..."  # gRPC admin from inside the container
-```
+Python 3.11 · FastAPI · gRPC · OpenSearch 2.14 · Redis 7.2 · PostgreSQL 16 ·
+Nginx 1.27 · Docker Compose · k6 · pytest + Testcontainers · GitHub Actions
 
 ## Project layout
 
 ```
-api/          FastAPI app, gRPC server, Dockerfile, proto
-db/           init.sql, seed loaders, product sampler, corpus builder
-data/         products.jsonl, brands.jsonl (mounted read-only)
-es/           index mappings + synonyms.txt
-nginx/        reverse proxy + rate limit + /bench bypass
-loadtest/     k6 scenarios A–H (baseline + high-cardinality F/G/H)
-tests/        pytest unit + Testcontainers integration (PG/Redis/OpenSearch)
-.github/      CI/CD: lint → security → tests → multi-arch build → SSH deploy
-docs/         runbook + benchmark report
+api/        FastAPI app, gRPC admin server, Dockerfile, .proto
+db/         schema, seed loaders, dataset sampler, typo-corpus builder
+es/         OpenSearch index mappings, analyzers, synonyms
+nginx/      reverse proxy, rate limit, /bench bypass
+loadtest/   k6 scenarios A–H
+tests/      pytest unit + Testcontainers integration
+docs/       architecture, benchmarks, decisions, data, runbook
 ```
 
-See `docs/runbook.md` for Oracle Cloud deployment and the local benchmark
-report (Appendix A).
+## Project status
+
+This is a portfolio project, not a deployed service. The stack, benchmarks, and
+CI pipeline are real and reproducible locally. **The Oracle Cloud deployment has
+not been run** — [docs/runbook.md](docs/runbook.md) is written and reviewed but
+untested against a live VM, and says so where it matters.
+
+A second dataset (restaurants and dishes) exists in the schema and code paths.
+Its source data is personal and stays local, so it ships disabled via
+`DATASETS=products`. That is why [db/init.sql](db/init.sql) and the tests
+reference `restaurants` and `dishes`.
