@@ -1,7 +1,13 @@
 import asyncpg
 
 from .config import settings
-from .search import DISHES_INDEX, RESTAURANTS_INDEX, get_client
+from .search import (
+    BRANDS_INDEX,
+    DISHES_INDEX,
+    PRODUCTS_INDEX,
+    RESTAURANTS_INDEX,
+    get_client,
+)
 
 
 async def _pg_conn():
@@ -14,12 +20,71 @@ async def _bulk_chunked(client, actions: list[dict], chunk_size: int = 10000) ->
         await client.bulk(body=actions[i : i + chunk_size])
 
 
-async def reindex(full: bool = True) -> tuple[int, int]:
+async def _stream_products(client, conn) -> int:
+    total = 0
+    batch: list[dict] = []
+    async with conn.transaction():
+        async for row in conn.cursor(
+            "SELECT product_id, asin, title, description_indexed, brand, price, categories, popularity_score "
+            "FROM products"
+        ):
+            batch.append({"index": {"_index": PRODUCTS_INDEX, "_id": row["product_id"]}})
+            batch.append(
+                {
+                    "product_id": str(row["product_id"]),
+                    "asin": row["asin"],
+                    "title": row["title"],
+                    "description": row["description_indexed"],
+                    "brand": row["brand"],
+                    "categories": row["categories"],
+                    "price": float(row["price"]) if row["price"] is not None else None,
+                    "popularity_score": float(row["popularity_score"]),
+                }
+            )
+            if len(batch) >= 10000:
+                await client.bulk(body=batch)
+                total += len(batch) // 2
+                batch = []
+    if batch:
+        await client.bulk(body=batch)
+        total += len(batch) // 2
+    return total
+
+
+async def _stream_brands(client, conn) -> int:
+    total = 0
+    batch: list[dict] = []
+    async with conn.transaction():
+        async for row in conn.cursor("SELECT brand_id, brand, product_count FROM brands"):
+            batch.append({"index": {"_index": BRANDS_INDEX, "_id": row["brand_id"]}})
+            batch.append(
+                {
+                    "brand_id": str(row["brand_id"]),
+                    "brand": row["brand"],
+                    "product_count": int(row["product_count"]),
+                }
+            )
+            if len(batch) >= 10000:
+                await client.bulk(body=batch)
+                total += len(batch) // 2
+                batch = []
+    if batch:
+        await client.bulk(body=batch)
+        total += len(batch) // 2
+    return total
+
+
+async def reindex(full: bool = True) -> tuple[int, int, int, int]:
     client = get_client()
     conn = await _pg_conn()
     try:
         if full:
-            for index in (RESTAURANTS_INDEX, DISHES_INDEX):
+            for index in (
+                RESTAURANTS_INDEX,
+                DISHES_INDEX,
+                PRODUCTS_INDEX,
+                BRANDS_INDEX,
+            ):
                 await client.indices.delete(index=index, ignore=[404])
         from .search import ensure_indices
 
@@ -64,7 +129,10 @@ async def reindex(full: bool = True) -> tuple[int, int]:
         if dish_actions:
             await _bulk_chunked(client, dish_actions)
 
-        await client.indices.refresh(index="restaurants,dishes")
-        return len(rest_rows), len(dish_rows)
+        prod_count = await _stream_products(client, conn)
+        brand_count = await _stream_brands(client, conn)
+
+        await client.indices.refresh(index="restaurants,dishes,products,brands")
+        return len(rest_rows), len(dish_rows), prod_count, brand_count
     finally:
         await conn.close()

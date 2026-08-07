@@ -1,9 +1,11 @@
 [tool.black]
 line-length = 120
+extend-exclude = "(search_pb2(_grpc)?\\.py)"
 
 [tool.ruff]
 target-version = "py311"
 line-length = 120
+extend-exclude = ["api/search_pb2.py", "api/search_pb2_grpc.py"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*.py" = ["E402"]

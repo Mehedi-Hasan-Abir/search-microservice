@@ -1,6 +1,6 @@
 import http from "k6/http";
 import { check } from "k6";
-import { BASE_URL, randomQuery, checkOk } from "./common.js";
+import { BASE_URL, DATASET_PARAM, randomQuery, checkOk } from "./common.js";
 
 // Precondition: redis-cli FLUSHALL before running (SRS 10.2 Scenario D).
 export const options = {
@@ -14,6 +14,6 @@ export const options = {
 };
 
 export default function () {
-  const res = http.get(`${BASE_URL}/search?q=${encodeURIComponent(randomQuery())}`);
+  const res = http.get(`${BASE_URL}/search?q=${encodeURIComponent(randomQuery())}${DATASET_PARAM}`);
   check(res, { "200": checkOk });
 }

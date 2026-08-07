@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     query_max_length: int = 100
     limit_restaurants: int = 5
     limit_dishes: int = 5
+    limit_products: int = 8
+    limit_brands: int = 2
     rate_limit_bypass: bool = False
     auto_reindex: bool = True
 

@@ -91,8 +91,9 @@ services:
       - DATA_DIR=/data
     volumes:
       - ./db/seed/load_seed.py:/seed/load_seed.py:ro
+      - ./db/seed/load_products.py:/seed/load_products.py:ro
       - ./data:/data:ro
-    command: ["python", "/seed/load_seed.py"]
+    command: ["sh", "-c", "python /seed/load_seed.py && python /seed/load_products.py"]
     depends_on:
       postgres:
         condition: service_healthy

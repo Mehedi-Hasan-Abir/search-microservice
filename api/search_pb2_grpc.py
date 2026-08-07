@@ -5,29 +5,28 @@ import warnings
 
 import search_pb2 as search__pb2
 
-GRPC_GENERATED_VERSION = "1.64.0"
+GRPC_GENERATED_VERSION = '1.64.0'
 GRPC_VERSION = grpc.__version__
-EXPECTED_ERROR_RELEASE = "1.65.0"
-SCHEDULED_RELEASE_DATE = "June 25, 2024"
+EXPECTED_ERROR_RELEASE = '1.65.0'
+SCHEDULED_RELEASE_DATE = 'June 25, 2024'
 _version_not_supported = False
 
 try:
     from grpc._utilities import first_version_is_lower
-
     _version_not_supported = first_version_is_lower(GRPC_VERSION, GRPC_GENERATED_VERSION)
 except ImportError:
     _version_not_supported = True
 
 if _version_not_supported:
     warnings.warn(
-        f"The grpc package installed is at version {GRPC_VERSION},"
-        + " but the generated code in search_pb2_grpc.py depends on"
-        + f" grpcio>={GRPC_GENERATED_VERSION}."
-        + f" Please upgrade your grpc module to grpcio>={GRPC_GENERATED_VERSION}"
-        + f" or downgrade your generated code using grpcio-tools<={GRPC_VERSION}."
-        + f" This warning will become an error in {EXPECTED_ERROR_RELEASE},"
-        + f" scheduled for release on {SCHEDULED_RELEASE_DATE}.",
-        RuntimeWarning,
+        f'The grpc package installed is at version {GRPC_VERSION},'
+        + f' but the generated code in search_pb2_grpc.py depends on'
+        + f' grpcio>={GRPC_GENERATED_VERSION}.'
+        + f' Please upgrade your grpc module to grpcio>={GRPC_GENERATED_VERSION}'
+        + f' or downgrade your generated code using grpcio-tools<={GRPC_VERSION}.'
+        + f' This warning will become an error in {EXPECTED_ERROR_RELEASE},'
+        + f' scheduled for release on {SCHEDULED_RELEASE_DATE}.',
+        RuntimeWarning
     )
 
 
@@ -41,29 +40,25 @@ class AdminServiceStub(object):
             channel: A grpc.Channel.
         """
         self.Health = channel.unary_unary(
-            "/search.v1.AdminService/Health",
-            request_serializer=search__pb2.HealthRequest.SerializeToString,
-            response_deserializer=search__pb2.HealthResponse.FromString,
-            _registered_method=True,
-        )
+                '/search.v1.AdminService/Health',
+                request_serializer=search__pb2.HealthRequest.SerializeToString,
+                response_deserializer=search__pb2.HealthResponse.FromString,
+                _registered_method=True)
         self.Reindex = channel.unary_unary(
-            "/search.v1.AdminService/Reindex",
-            request_serializer=search__pb2.ReindexRequest.SerializeToString,
-            response_deserializer=search__pb2.ReindexResponse.FromString,
-            _registered_method=True,
-        )
+                '/search.v1.AdminService/Reindex',
+                request_serializer=search__pb2.ReindexRequest.SerializeToString,
+                response_deserializer=search__pb2.ReindexResponse.FromString,
+                _registered_method=True)
         self.FlushCache = channel.unary_unary(
-            "/search.v1.AdminService/FlushCache",
-            request_serializer=search__pb2.FlushCacheRequest.SerializeToString,
-            response_deserializer=search__pb2.FlushCacheResponse.FromString,
-            _registered_method=True,
-        )
+                '/search.v1.AdminService/FlushCache',
+                request_serializer=search__pb2.FlushCacheRequest.SerializeToString,
+                response_deserializer=search__pb2.FlushCacheResponse.FromString,
+                _registered_method=True)
         self.GetIndexStats = channel.unary_unary(
-            "/search.v1.AdminService/GetIndexStats",
-            request_serializer=search__pb2.GetIndexStatsRequest.SerializeToString,
-            response_deserializer=search__pb2.GetIndexStatsResponse.FromString,
-            _registered_method=True,
-        )
+                '/search.v1.AdminService/GetIndexStats',
+                request_serializer=search__pb2.GetIndexStatsRequest.SerializeToString,
+                response_deserializer=search__pb2.GetIndexStatsResponse.FromString,
+                _registered_method=True)
 
 
 class AdminServiceServicer(object):
@@ -72,77 +67,76 @@ class AdminServiceServicer(object):
     def Health(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details("Method not implemented!")
-        raise NotImplementedError("Method not implemented!")
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
 
     def Reindex(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details("Method not implemented!")
-        raise NotImplementedError("Method not implemented!")
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
 
     def FlushCache(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details("Method not implemented!")
-        raise NotImplementedError("Method not implemented!")
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
 
     def GetIndexStats(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details("Method not implemented!")
-        raise NotImplementedError("Method not implemented!")
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
 
 
 def add_AdminServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
-        "Health": grpc.unary_unary_rpc_method_handler(
-            servicer.Health,
-            request_deserializer=search__pb2.HealthRequest.FromString,
-            response_serializer=search__pb2.HealthResponse.SerializeToString,
-        ),
-        "Reindex": grpc.unary_unary_rpc_method_handler(
-            servicer.Reindex,
-            request_deserializer=search__pb2.ReindexRequest.FromString,
-            response_serializer=search__pb2.ReindexResponse.SerializeToString,
-        ),
-        "FlushCache": grpc.unary_unary_rpc_method_handler(
-            servicer.FlushCache,
-            request_deserializer=search__pb2.FlushCacheRequest.FromString,
-            response_serializer=search__pb2.FlushCacheResponse.SerializeToString,
-        ),
-        "GetIndexStats": grpc.unary_unary_rpc_method_handler(
-            servicer.GetIndexStats,
-            request_deserializer=search__pb2.GetIndexStatsRequest.FromString,
-            response_serializer=search__pb2.GetIndexStatsResponse.SerializeToString,
-        ),
+            'Health': grpc.unary_unary_rpc_method_handler(
+                    servicer.Health,
+                    request_deserializer=search__pb2.HealthRequest.FromString,
+                    response_serializer=search__pb2.HealthResponse.SerializeToString,
+            ),
+            'Reindex': grpc.unary_unary_rpc_method_handler(
+                    servicer.Reindex,
+                    request_deserializer=search__pb2.ReindexRequest.FromString,
+                    response_serializer=search__pb2.ReindexResponse.SerializeToString,
+            ),
+            'FlushCache': grpc.unary_unary_rpc_method_handler(
+                    servicer.FlushCache,
+                    request_deserializer=search__pb2.FlushCacheRequest.FromString,
+                    response_serializer=search__pb2.FlushCacheResponse.SerializeToString,
+            ),
+            'GetIndexStats': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetIndexStats,
+                    request_deserializer=search__pb2.GetIndexStatsRequest.FromString,
+                    response_serializer=search__pb2.GetIndexStatsResponse.SerializeToString,
+            ),
     }
-    generic_handler = grpc.method_handlers_generic_handler("search.v1.AdminService", rpc_method_handlers)
+    generic_handler = grpc.method_handlers_generic_handler(
+            'search.v1.AdminService', rpc_method_handlers)
     server.add_generic_rpc_handlers((generic_handler,))
-    server.add_registered_method_handlers("search.v1.AdminService", rpc_method_handlers)
+    server.add_registered_method_handlers('search.v1.AdminService', rpc_method_handlers)
 
 
-# This class is part of an EXPERIMENTAL API.
+ # This class is part of an EXPERIMENTAL API.
 class AdminService(object):
     """Missing associated documentation comment in .proto file."""
 
     @staticmethod
-    def Health(
-        request,
-        target,
-        options=(),
-        channel_credentials=None,
-        call_credentials=None,
-        insecure=False,
-        compression=None,
-        wait_for_ready=None,
-        timeout=None,
-        metadata=None,
-    ):
+    def Health(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
         return grpc.experimental.unary_unary(
             request,
             target,
-            "/search.v1.AdminService/Health",
+            '/search.v1.AdminService/Health',
             search__pb2.HealthRequest.SerializeToString,
             search__pb2.HealthResponse.FromString,
             options,
@@ -153,26 +147,23 @@ class AdminService(object):
             wait_for_ready,
             timeout,
             metadata,
-            _registered_method=True,
-        )
+            _registered_method=True)
 
     @staticmethod
-    def Reindex(
-        request,
-        target,
-        options=(),
-        channel_credentials=None,
-        call_credentials=None,
-        insecure=False,
-        compression=None,
-        wait_for_ready=None,
-        timeout=None,
-        metadata=None,
-    ):
+    def Reindex(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
         return grpc.experimental.unary_unary(
             request,
             target,
-            "/search.v1.AdminService/Reindex",
+            '/search.v1.AdminService/Reindex',
             search__pb2.ReindexRequest.SerializeToString,
             search__pb2.ReindexResponse.FromString,
             options,
@@ -183,26 +174,23 @@ class AdminService(object):
             wait_for_ready,
             timeout,
             metadata,
-            _registered_method=True,
-        )
+            _registered_method=True)
 
     @staticmethod
-    def FlushCache(
-        request,
-        target,
-        options=(),
-        channel_credentials=None,
-        call_credentials=None,
-        insecure=False,
-        compression=None,
-        wait_for_ready=None,
-        timeout=None,
-        metadata=None,
-    ):
+    def FlushCache(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
         return grpc.experimental.unary_unary(
             request,
             target,
-            "/search.v1.AdminService/FlushCache",
+            '/search.v1.AdminService/FlushCache',
             search__pb2.FlushCacheRequest.SerializeToString,
             search__pb2.FlushCacheResponse.FromString,
             options,
@@ -213,26 +201,23 @@ class AdminService(object):
             wait_for_ready,
             timeout,
             metadata,
-            _registered_method=True,
-        )
+            _registered_method=True)
 
     @staticmethod
-    def GetIndexStats(
-        request,
-        target,
-        options=(),
-        channel_credentials=None,
-        call_credentials=None,
-        insecure=False,
-        compression=None,
-        wait_for_ready=None,
-        timeout=None,
-        metadata=None,
-    ):
+    def GetIndexStats(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
         return grpc.experimental.unary_unary(
             request,
             target,
-            "/search.v1.AdminService/GetIndexStats",
+            '/search.v1.AdminService/GetIndexStats',
             search__pb2.GetIndexStatsRequest.SerializeToString,
             search__pb2.GetIndexStatsResponse.FromString,
             options,
@@ -243,5 +228,4 @@ class AdminService(object):
             wait_for_ready,
             timeout,
             metadata,
-            _registered_method=True,
-        )
+            _registered_method=True)

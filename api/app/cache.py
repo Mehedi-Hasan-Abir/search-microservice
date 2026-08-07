@@ -38,7 +38,7 @@ async def get_redis() -> aioredis.Redis:
         _pool = aioredis.from_url(
             settings.redis_url,
             decode_responses=True,
-            max_connections=50,
+            max_connections=1000,
         )
     return _pool
 
@@ -59,7 +59,7 @@ async def cache_get_raw(key: str) -> tuple[str, int] | None:
     if raw is None:
         return None
     parsed = json.loads(raw)
-    return raw, len(parsed["restaurants"]) + len(parsed["dishes"])
+    return raw, sum(len(v) for k, v in parsed.items() if isinstance(v, list))
 
 
 async def cache_set_raw(key: str, value: str, count: int, ttl: int | None = None) -> None:

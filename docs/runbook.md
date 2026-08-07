@@ -107,6 +107,12 @@ k6 run loadtest/scenario_b_sustained.js      # ~200 QPS, p95 < 100ms
 k6 run loadtest/scenario_c_stress.js         # ceiling, not an SLA
 k6 run loadtest/scenario_d_cold_start.js     # redis-cli FLUSHALL first
 k6 run loadtest/scenario_e_fuzzy_storm.js
+
+# E-commerce dataset (dataset=products; K6_DATASET=products targets the
+# 1M-product index from any of the above; F/G/H are products-only):
+k6 run loadtest/scenario_f_highcard_fuzzy.js   # 30K unique typos, ~0% cache hit
+k6 run loadtest/scenario_g_highcard_sustained.js # 200 QPS paced on the 30K corpus
+k6 run loadtest/scenario_h_mixed.js            # 80% warm + 20% high-cardinality
 ```
 
 Local runs MUST use the same resource limits as production (the base compose
@@ -128,9 +134,9 @@ through the `/bench` Nginx path (bypasses the 100 req/min public limit).
 | Attribute | Value |
 |---|---|
 | Host | AMD Ryzen 7 5700X, 8C/16T, 32 GB — Windows + Docker Desktop 29.6.1 |
-| Docker VM | 16 GB RAM / 16 CPU allocated to the Linux VM |
+| Docker VM | 10 GB RAM / 6 CPU allocated to the Linux VM (`C:\Users\MHA_SHS\.wslconfig`) |
 | Stack | OpenSearch 2.14.0, Redis 7.2.4-alpine, PG 16.3-alpine, Nginx 1.27-alpine, k6 v2.1.0 |
-| Dataset | 10,068 restaurants / 183,026 dishes indexed (verified via `_count`) |
+| Datasets | **Food:** 10,068 restaurants / 183,026 dishes. **E-commerce:** 1,000,000 products / 28,965 brands (UCSD Amazon meta, sampled). All verified via `_count` |
 | Resource caps | `deploy.resources.limits` applied and **verified** via `docker inspect` (api 0.5 CPU/1 GB, ES 1.0/3.5 GB, PG 0.25/1 GB, Redis 0.25/512 MB, nginx 0.25/128 MB) |
 
 ## A.1 Results (all runs: 0% HTTP errors, nginx log showed 0 × 4xx/5xx)
@@ -209,3 +215,59 @@ through the `/bench` Nginx path (bypasses the 100 req/min public limit).
   may differ slightly.
 - Monitoring stack still unbudgeted (AGENTS.md fact #9) — `docker stats`
   was used as the substitute evidence in this run.
+
+## A.6 E-commerce benchmark (1,000,000 products / 28,965 brands)
+
+Re-run of scenarios A–H against the `dataset=products` index, same
+resource-capped profile. The UCSD Amazon metadata (Electronics, Home & Kitchen,
+Sports & Outdoors) was normalized and reservoir-sampled to exactly 1,000,000
+products; the high-cardinality corpus is 29,811 unique typo-mangled queries
+generated from product titles. Products index store size: 538 MB.
+
+### Results (all runs: 0% HTTP errors)
+
+| Scenario | VUs | Throughput | P50 | P90 | P95 | P99 | Max | Notes |
+|---|---|---|---|---|---|---|---|---|
+| A — Baseline | 50 | 43.5 QPS | 1.90 ms | 2.47 ms | 2.69 ms | 3.32 ms | 54.3 ms | warm cache |
+| B — Sustained | 200 | 179.5 QPS | 1.75 ms | 2.69 ms | **3.17 ms** | 4.96 ms | 67.4 ms | **P95 < 100 ms ✓** |
+| C — Stress ceiling | 1000 | 1046 QPS | 894 ms | 1.09 s | 1.19 s | 1.40 s | 1.70 s | api CPU-saturated; ceiling, not SLA |
+| D — Cold start | 500 | 1045 QPS | 402 ms | 517 ms | 604 ms | 815 ms | 1.40 s | Redis flushed + api restarted (L1 cleared) |
+| E — Fuzzy storm | 300 | 982 QPS | 290 ms | 398 ms | 495 ms | 604 ms | 1.00 s | cache-warm product typos |
+| F — High-card fuzzy | 300 | 594 QPS | 399 ms | 779 ms | **1.20 s** | 1.69 s | 2.10 s | 30K unique typos, ~0% cache hit — first real ES fuzzy cost |
+| G — High-card sustained | 200 | 179 QPS | 2.61 ms | 9.63 ms | **13.1 ms** | 70.5 ms | 377 ms | **P95 < 100 ms ✓ even on cache-miss after corpus repeats** |
+| H — Mixed (80/20) | 300 | 716 QPS | 341 ms | 602 ms | 794 ms | 1.10 s | 2.10 s | realistic warm+novel mix |
+
+### Findings (products dataset)
+
+1. **Cache-hit latency is dataset-independent**: A/B P95s (2.7 ms / 3.2 ms) are
+   statistically identical to the food run — serving pre-serialized cached JSON
+   costs the same regardless of whether the result is a restaurant or a product.
+2. **The 1M-doc index is cheap on cache miss** once the L1 absorbs repeats:
+   scenario G (200 VU × 1/s over the 30K corpus) held **P95 13 ms at 179 QPS**
+   — the 100 ms SLA survives even when Redis/ES must answer.
+3. **ES fuzzy cost only shows under sustained novelty.** Scenario F (300 VU
+   unpaced over 30K unique queries, ~0% cache hit) is the first scenario in
+   either dataset to make ES work: P95 1.2 s at 594 QPS. The 20-term food
+   corpus (A.1) never touched ES because the L1 LRU absorbed everything.
+4. **The api 0.5-CPU cap is still the ceiling** (C: 1046 QPS, api CPU-bound;
+   ES/Redis/PG idle throughout) — identical to the food findings in A.2.
+5. **Two defects found and fixed during scenario F:**
+   - `cache.py` `cache_get_raw` hard-coded `parsed["restaurants"]`; product
+     cache entries (which use `products`/`brands`) raised `KeyError` on every
+     Redis hit → 69.5% failure rate. Fixed to count any list-valued fields.
+   - Redis async pool `max_connections=50` was too small for 300 concurrent VUs
+     doing ~0%-cache-hit GETs (`Too many connections`) → raised to 1000.
+   Both fixed on the api image; F re-ran to 0% errors (figures above).
+6. **Products index is 538 MB store (513 MB primary)**, comfortably inside the
+   3.5 GB ES container with 1.75 GB heap — matches the A.0 sizing assumption.
+
+### E-commerce stable configuration
+
+| Parameter | Value |
+|---|---|
+| Max sustainable QPS (warm, p95 < 100 ms) | ~200 QPS target: pass (P95 3.2 ms at ~180 QPS) |
+| High-cardinality SLA | P95 13 ms @ 179 QPS; P95 1.2 s @ 594 QPS novel-query storm |
+| api CPU ceiling capacity | ~1046 QPS max sustained (queuing beyond; P95 ~1.2 s) |
+| Index store size | 538 MB (1M products) |
+| Redis pool | `max_connections=1000` (raised from 50 for concurrent cache-miss GETs) |
+| Public rate limit | 100 r/min per IP (burst 20) — unchanged |

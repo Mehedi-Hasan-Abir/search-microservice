@@ -1,3 +1,4 @@
+import asyncio
 import os
 
 from opensearchpy import AsyncOpenSearch
@@ -8,10 +9,14 @@ _client: AsyncOpenSearch | None = None
 
 RESTAURANTS_INDEX = "restaurants"
 DISHES_INDEX = "dishes"
+PRODUCTS_INDEX = "products"
+BRANDS_INDEX = "brands"
 
 INDEX_CONFIGS = {
     RESTAURANTS_INDEX: os.path.join(os.path.dirname(__file__), "..", "..", "es", "restaurants-index.json"),
     DISHES_INDEX: os.path.join(os.path.dirname(__file__), "..", "..", "es", "dishes-index.json"),
+    PRODUCTS_INDEX: os.path.join(os.path.dirname(__file__), "..", "..", "es", "products-index.json"),
+    BRANDS_INDEX: os.path.join(os.path.dirname(__file__), "..", "..", "es", "brands-index.json"),
 }
 
 
@@ -64,6 +69,36 @@ async def search_dishes(query: str, size: int) -> list[dict]:
     return [{"score": hit["_score"], **hit["_source"]} for hit in response["hits"]["hits"]]
 
 
+async def search_products(query: str, size: int) -> list[dict]:
+    client = get_client()
+    body = _fuzzy_query(
+        PRODUCTS_INDEX,
+        [("title", 3.0), ("brand", 2.0), ("description", 1.0), ("category_keywords", 1.0)],
+        query,
+    )
+    response = await client.search(index=PRODUCTS_INDEX, body=body, size=size)
+    return [{"score": hit["_score"], **hit["_source"]} for hit in response["hits"]["hits"]]
+
+
+async def search_brands(query: str, size: int) -> list[dict]:
+    client = get_client()
+    body = _fuzzy_query(BRANDS_INDEX, [("brand", 3.0)], query)
+    response = await client.search(index=BRANDS_INDEX, body=body, size=size)
+    return [{"score": hit["_score"], **hit["_source"]} for hit in response["hits"]["hits"]]
+
+
+async def search_by_dataset(dataset: str, query: str, limits: tuple[int, int]) -> tuple[list[dict], list[dict]]:
+    if dataset == "products":
+        return await asyncio.gather(
+            search_products(query, limits[0]),
+            search_brands(query, limits[1]),
+        )
+    return await asyncio.gather(
+        search_restaurants(query, limits[0]),
+        search_dishes(query, limits[1]),
+    )
+
+
 async def ensure_indices() -> None:
     import json
 
@@ -79,7 +114,14 @@ async def get_index_stats() -> dict:
     client = get_client()
     rest_count = (await client.count(index=RESTAURANTS_INDEX))["count"]
     dish_count = (await client.count(index=DISHES_INDEX))["count"]
-    return {"restaurants_count": rest_count, "dishes_count": dish_count}
+    prod_count = (await client.count(index=PRODUCTS_INDEX))["count"]
+    brand_count = (await client.count(index=BRANDS_INDEX))["count"]
+    return {
+        "restaurants_count": rest_count,
+        "dishes_count": dish_count,
+        "products_count": prod_count,
+        "brands_count": brand_count,
+    }
 
 
 async def opensearch_ping() -> bool:

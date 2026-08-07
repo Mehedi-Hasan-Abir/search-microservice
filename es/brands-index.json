@@ -1,0 +1,29 @@
+{
+  "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 0,
+    "analysis": {
+      "analyzer": {
+        "search_analyzer": {
+          "type": "custom",
+          "tokenizer": "standard",
+          "filter": ["lowercase"]
+        }
+      }
+    }
+  },
+  "mappings": {
+    "properties": {
+      "brand_id": { "type": "keyword" },
+      "brand": {
+        "type": "text",
+        "analyzer": "search_analyzer",
+        "boost": 3.0,
+        "fields": {
+          "keyword": { "type": "keyword", "ignore_above": 64 }
+        }
+      },
+      "product_count": { "type": "integer" }
+    }
+  }
+}

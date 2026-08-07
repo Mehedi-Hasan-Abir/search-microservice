@@ -3,6 +3,8 @@ import re
 
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
+DATASETS = ("products", "food")
+
 
 def normalize_query(raw: str) -> str:
     normalized = raw.lower().strip()
@@ -10,6 +12,12 @@ def normalize_query(raw: str) -> str:
     return normalized
 
 
-def cache_key(normalized_query: str, limit_rest: int, limit_dish: int) -> str:
+def validate_dataset(dataset: str) -> str:
+    if dataset not in DATASETS:
+        raise ValueError(f"dataset must be one of {DATASETS}")
+    return dataset
+
+
+def cache_key(dataset: str, normalized_query: str, limit_a: int, limit_b: int) -> str:
     digest = hashlib.sha256(normalized_query.encode("utf-8")).hexdigest()
-    return f"search:{digest}:{limit_rest}:{limit_dish}"
+    return f"search:{dataset}:{digest}:{limit_a}:{limit_b}"

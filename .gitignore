@@ -5,6 +5,13 @@ loadtest/out/
 # rsync to the VM at deploy time (see docs/runbook.md §3).
 data/*.csv
 
+# UCSD Amazon 2018 metadata + derived products — multi-GB, never commit.
+data/meta_*.json.gz
+data/products.jsonl
+data/brands.jsonl
+data/sampler.log
+data/sampler.err
+
 # Python
 __pycache__/
 *.pyc

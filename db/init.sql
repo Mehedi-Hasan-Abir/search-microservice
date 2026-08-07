@@ -26,6 +26,33 @@ CREATE INDEX IF NOT EXISTS idx_dishes_restaurant_id ON dishes (restaurant_id);
 CREATE INDEX IF NOT EXISTS idx_dishes_name ON dishes (name);
 CREATE INDEX IF NOT EXISTS idx_dishes_updated_at ON dishes (updated_at);
 
+CREATE TABLE IF NOT EXISTS products (
+    product_id         BIGSERIAL PRIMARY KEY,
+    asin               TEXT NOT NULL UNIQUE,
+    title              TEXT NOT NULL,
+    description        TEXT NOT NULL DEFAULT '',
+    description_indexed TEXT NOT NULL DEFAULT '',
+    brand              TEXT NOT NULL DEFAULT '',
+    price              NUMERIC(12,2),
+    categories         TEXT[] NOT NULL DEFAULT '{}',
+    category_keywords  TEXT[] NOT NULL DEFAULT '{}',
+    popularity_score   NUMERIC(16,10) NOT NULL DEFAULT 0.0,
+    image_url          TEXT NOT NULL DEFAULT '',
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_products_brand ON products (brand);
+CREATE INDEX IF NOT EXISTS idx_products_updated_at ON products (updated_at);
+
+CREATE TABLE IF NOT EXISTS brands (
+    brand_id       BIGSERIAL PRIMARY KEY,
+    brand          TEXT NOT NULL UNIQUE,
+    product_count  INTEGER NOT NULL DEFAULT 0,
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_brands_updated_at ON brands (updated_at);
+
 CREATE TABLE IF NOT EXISTS audit_log (
     id         BIGSERIAL PRIMARY KEY,
     action     TEXT NOT NULL,

@@ -9,8 +9,13 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from .cache import cache_get_raw, cache_set_raw, close_redis
 from .config import settings
 from .logging_config import get_logger, log_request, new_trace_id
-from .query import cache_key, normalize_query
-from .search import close_client, ensure_indices, get_index_stats, search_dishes, search_restaurants
+from .query import cache_key, normalize_query, validate_dataset
+from .search import (
+    close_client,
+    ensure_indices,
+    get_index_stats,
+    search_by_dataset,
+)
 
 logger = get_logger()
 
@@ -20,7 +25,12 @@ async def lifespan(app: FastAPI):
     await ensure_indices()
     if settings.auto_reindex:
         stats = await get_index_stats()
-        if stats["restaurants_count"] == 0 or stats["dishes_count"] == 0:
+        if (
+            stats["restaurants_count"] == 0
+            or stats["dishes_count"] == 0
+            or stats["products_count"] == 0
+            or stats["brands_count"] == 0
+        ):
             logger.info("auto_reindex_start", **stats)
             from .reindex import reindex
 
@@ -31,7 +41,7 @@ async def lifespan(app: FastAPI):
     await close_redis()
 
 
-app = FastAPI(title="Food Discovery Search", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Search Microservice", version="1.1.0", lifespan=lifespan)
 Instrumentator().instrument(app).expose(app, endpoint="/metrics")
 
 
@@ -52,17 +62,31 @@ async def health_ready() -> dict:
 @app.get("/search")
 async def search(
     q: str = Query(..., min_length=settings.query_min_length, max_length=settings.query_max_length),
+    dataset: str = Query("food"),
     limit_rest: int = Query(settings.limit_restaurants, ge=1, le=20),
     limit_dish: int = Query(settings.limit_dishes, ge=1, le=20),
+    limit_prod: int = Query(settings.limit_products, ge=1, le=20),
+    limit_brand: int = Query(settings.limit_brands, ge=1, le=20),
 ):
     trace_id = new_trace_id()
     start = time.perf_counter()
+
+    try:
+        validate_dataset(dataset)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     normalized = normalize_query(q)
     if len(normalized) < settings.query_min_length or len(normalized) > settings.query_max_length:
         raise HTTPException(status_code=422, detail="Query must be between 2 and 100 characters")
 
-    key = cache_key(normalized, limit_rest, limit_dish)
+    if dataset == "products":
+        limits = (limit_prod, limit_brand)
+        key = cache_key(dataset, normalized, limit_prod, limit_brand)
+    else:
+        limits = (limit_rest, limit_dish)
+        key = cache_key(dataset, normalized, limit_rest, limit_dish)
+
     cached = await cache_get_raw(key)
     if cached is not None:
         raw, count = cached
@@ -70,19 +94,23 @@ async def search(
         log_request(q, latency, True, count, trace_id)
         return Response(content=raw, media_type="application/json")
 
-    rest_results, dish_results = await asyncio.gather(
-        search_restaurants(normalized, limit_rest),
-        search_dishes(normalized, limit_dish),
-    )
+    primary_results, secondary_results = await search_by_dataset(dataset, normalized, limits)
 
-    payload = {
-        "query": q,
-        "restaurants": rest_results,
-        "dishes": dish_results,
-    }
+    if dataset == "products":
+        payload = {
+            "query": q,
+            "products": primary_results,
+            "brands": secondary_results,
+        }
+    else:
+        payload = {
+            "query": q,
+            "restaurants": primary_results,
+            "dishes": secondary_results,
+        }
     payload_str = json.dumps(payload)
-    await cache_set_raw(key, payload_str, len(rest_results) + len(dish_results))
+    await cache_set_raw(key, payload_str, len(primary_results) + len(secondary_results))
 
     latency = (time.perf_counter() - start) * 1000
-    log_request(q, latency, False, len(rest_results) + len(dish_results), trace_id)
+    log_request(q, latency, False, len(primary_results) + len(secondary_results), trace_id)
     return Response(content=payload_str, media_type="application/json")

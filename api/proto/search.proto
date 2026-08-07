@@ -26,6 +26,8 @@ message ReindexResponse {
   bool started = 1;
   int64 restaurants_count = 2;
   int64 dishes_count = 3;
+  int64 products_count = 4;
+  int64 brands_count = 5;
 }
 
 message FlushCacheRequest {}
@@ -39,5 +41,7 @@ message GetIndexStatsRequest {}
 message GetIndexStatsResponse {
   int64 restaurants_count = 1;
   int64 dishes_count = 2;
-  string status = 3;
+  int64 products_count = 3;
+  int64 brands_count = 4;
+  string status = 5;
 }
