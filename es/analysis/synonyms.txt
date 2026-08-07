@@ -1,0 +1,10 @@
+# Synonym pairs for the search analyzer, see SRS 8.3.
+burger => hamburger
+burger <=> hamburger
+fries => chips
+fries <=> chips
+soda => soft drink
+soda <=> soft drink
+curry => curry
+biriyani => biryani
+biriyani <=> biryani

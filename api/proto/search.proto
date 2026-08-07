@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+package search.v1;
+
+service AdminService {
+  rpc Health(HealthRequest) returns (HealthResponse);
+  rpc Reindex(ReindexRequest) returns (ReindexResponse);
+  rpc FlushCache(FlushCacheRequest) returns (FlushCacheResponse);
+  rpc GetIndexStats(GetIndexStatsRequest) returns (GetIndexStatsResponse);
+}
+
+message HealthRequest {}
+
+message HealthResponse {
+  string status = 1;
+  string opensearch = 2;
+  string redis = 3;
+  string postgres = 4;
+}
+
+message ReindexRequest {
+  bool full = 1;
+}
+
+message ReindexResponse {
+  bool started = 1;
+  int64 restaurants_count = 2;
+  int64 dishes_count = 3;
+}
+
+message FlushCacheRequest {}
+
+message FlushCacheResponse {
+  int64 keys_deleted = 1;
+}
+
+message GetIndexStatsRequest {}
+
+message GetIndexStatsResponse {
+  int64 restaurants_count = 1;
+  int64 dishes_count = 2;
+  string status = 3;
+}

@@ -1,0 +1,51 @@
+{
+  "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 0,
+    "analysis": {
+      "filter": {
+        "synonym_filter": {
+          "type": "synonym",
+          "synonyms_path": "analysis/synonyms.txt"
+        }
+      },
+      "analyzer": {
+        "search_analyzer": {
+          "type": "custom",
+          "tokenizer": "standard",
+          "filter": ["lowercase", "synonym_filter"]
+        }
+      }
+    }
+  },
+  "mappings": {
+    "properties": {
+      "restaurant_id": { "type": "keyword" },
+      "name": {
+        "type": "text",
+        "analyzer": "search_analyzer",
+        "boost": 3.0,
+        "fields": {
+          "keyword": { "type": "keyword", "ignore_above": 256 }
+        }
+      },
+      "cuisine_type": {
+        "type": "text",
+        "analyzer": "search_analyzer",
+        "boost": 2.0,
+        "fields": {
+          "keyword": { "type": "keyword", "ignore_above": 64 }
+        }
+      },
+      "tags": {
+        "type": "text",
+        "analyzer": "search_analyzer",
+        "fields": {
+          "keyword": { "type": "keyword", "ignore_above": 64 }
+        }
+      },
+      "rating": { "type": "float" },
+      "is_active": { "type": "boolean" }
+    }
+  }
+}

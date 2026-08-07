@@ -1,0 +1,170 @@
+name: food-search
+
+services:
+  opensearch:
+    image: opensearchproject/opensearch:2.14.0
+    container_name: food-search-opensearch
+    environment:
+      - discovery.type=single-node
+      - bootstrap.memory_lock=true
+      - "OPENSEARCH_JAVA_OPTS=-Xms1792m -Xmx1792m"
+      - DISABLE_SECURITY_PLUGIN=true
+      - DISABLE_INSTALL_DEMO_CONFIG=true
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - es_data:/usr/share/opensearch/data
+      - ./es/analysis/synonyms.txt:/usr/share/opensearch/config/analysis/synonyms.txt:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health?wait_for_status=yellow || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 3.5g
+          cpus: "1.0"
+    restart: unless-stopped
+    networks:
+      - search-net
+
+  postgres:
+    image: postgres:16.3-alpine
+    container_name: food-search-postgres
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-search}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-search_dev_only}
+      - POSTGRES_DB=${POSTGRES_DB:-food_search}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-search} -d ${POSTGRES_DB:-food_search}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+          cpus: "0.25"
+    restart: unless-stopped
+    networks:
+      - search-net
+
+  redis:
+    image: redis:7.2.4-alpine
+    container_name: food-search-redis
+    command: ["redis-server", "--maxmemory", "400mb", "--maxmemory-policy", "allkeys-lru", "--appendonly", "no", "--protected-mode", "no", "--bind", "0.0.0.0"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          cpus: "0.25"
+    restart: unless-stopped
+    networks:
+      - search-net
+
+  # One-shot CSV -> PostgreSQL loader (uses the built api image; exits after loading).
+  # Transient job, not part of the long-running resource budget.
+  db-seed:
+    image: food-search-api:latest
+    container_name: food-search-db-seed
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-search}:${POSTGRES_PASSWORD:-search_dev_only}@postgres:5432/${POSTGRES_DB:-food_search}
+      - DATA_DIR=/data
+    volumes:
+      - ./db/seed/load_seed.py:/seed/load_seed.py:ro
+      - ./data:/data:ro
+    command: ["python", "/seed/load_seed.py"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          cpus: "0.25"
+    restart: "no"
+    networks:
+      - search-net
+
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: food-search-api
+    env_file:
+      - .env
+    volumes:
+      - ./es:/es:ro
+    environment:
+      - OPENSEARCH_URL=http://opensearch:9200
+      - REDIS_URL=redis://redis:6379/0
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-search}:${POSTGRES_PASSWORD:-search_dev_only}@postgres:5432/${POSTGRES_DB:-food_search}
+      - GRPC_PORT=50051
+    depends_on:
+      opensearch:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      db-seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://localhost:8000/health/live',timeout=3)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+          cpus: "0.5"
+    restart: unless-stopped
+    networks:
+      - search-net
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: food-search-nginx
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "${NGINX_PORT:-80}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+          cpus: "0.25"
+    restart: unless-stopped
+    networks:
+      - search-net
+
+volumes:
+  es_data:
+  pg_data:
+  redis_data:
+
+networks:
+  search-net:
+    driver: bridge

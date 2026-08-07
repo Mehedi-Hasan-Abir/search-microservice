@@ -1,0 +1,38 @@
+# Local benchmark overlay: caps the stack to the production 2 OCPU / 12GB target.
+# The base docker-compose.yml already carries the AGENTS.md resource limits;
+# this overlay exists so benchmark runs are explicitly tied to the deployment
+# profile. CPU limits sum to 2.25 against 2 OCPU - intentional documented
+# oversubscription, see AGENTS.md fact #2. Do not raise limits here.
+services:
+  api:
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+          cpus: "0.5"
+    environment:
+      - RATE_LIMIT_BYPASS=1
+  opensearch:
+    deploy:
+      resources:
+        limits:
+          memory: 3.5g
+          cpus: "1.0"
+  postgres:
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+          cpus: "0.25"
+  redis:
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          cpus: "0.25"
+  nginx:
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+          cpus: "0.25"

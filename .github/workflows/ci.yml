@@ -1,0 +1,85 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install deps
+        run: |
+          pip install -r api/requirements.txt -r api/requirements-dev.txt
+          pip install grpcio-tools
+          python -m grpc_tools.protoc -I api/proto --python_out=api --grpc_python_out=api api/proto/search.proto
+      - name: Lint & format & type check
+        run: |
+          ruff check api tests db/seed
+          black --check api tests db/seed
+          mypy api --ignore-missing-imports
+      - name: Security scan
+        run: |
+          bandit -q -r api/app
+          pip-audit -r api/requirements.txt
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install deps
+        run: pip install -r api/requirements.txt -r api/requirements-dev.txt
+      - name: Unit tests
+        run: pytest tests -m "not integration" -q
+      - name: Integration tests (Testcontainers)
+        run: pytest tests -m integration -q
+        timeout-minutes: 20
+
+  build:
+    runs-on: ubuntu-latest
+    needs: [lint, test]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build & push (amd64 + arm64)
+        uses: docker/build-push-action@v5
+        with:
+          context: ./api
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.ref == 'refs/heads/main' }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/food-search-api:latest
+            ghcr.io/${{ github.repository_owner }}/food-search-api:${{ github.sha }}
+
+  deploy:
+    runs-on: ubuntu-latest
+    needs: [build]
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy via SSH
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_VM_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_VM_USER }}
+          SSH_KEY: ${{ secrets.ORACLE_VM_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          scp -o StrictHostKeyChecking=no -r . ${SSH_USER}@${SSH_HOST}:/opt/food-search/
+          ssh -o StrictHostKeyChecking=no ${SSH_USER}@${SSH_HOST} \
+            "cd /opt/food-search && docker compose pull && docker compose up -d --build"
