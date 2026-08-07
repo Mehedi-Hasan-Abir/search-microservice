@@ -16,7 +16,7 @@ from testcontainers.redis import RedisContainer
 def stack():
     repo_root = os.path.join(os.path.dirname(__file__), "..")
     with PostgresContainer(
-        "postgres:16.3-alpine", username="search", password="search_dev_only", dbname="food_search"
+        "postgres:16.3-alpine", username="search", password="search_dev_only", dbname="search_db"
     ) as pg, RedisContainer("redis:7.2.4-alpine") as redis, DockerContainer(
         "opensearchproject/opensearch:2.14.0"
     ).with_env(

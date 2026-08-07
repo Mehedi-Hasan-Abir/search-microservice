@@ -62,8 +62,8 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: ${{ github.ref == 'refs/heads/main' }}
           tags: |
-            ghcr.io/${{ github.repository_owner }}/food-search-api:latest
-            ghcr.io/${{ github.repository_owner }}/food-search-api:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/search-api:latest
+            ghcr.io/${{ github.repository_owner }}/search-api:${{ github.sha }}
 
   deploy:
     runs-on: ubuntu-latest
@@ -80,6 +80,6 @@ jobs:
           mkdir -p ~/.ssh
           echo "$SSH_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
-          scp -o StrictHostKeyChecking=no -r . ${SSH_USER}@${SSH_HOST}:/opt/food-search/
+          scp -o StrictHostKeyChecking=no -r . ${SSH_USER}@${SSH_HOST}:/opt/search-microservice/
           ssh -o StrictHostKeyChecking=no ${SSH_USER}@${SSH_HOST} \
-            "cd /opt/food-search && docker compose pull && docker compose up -d --build"
+            "cd /opt/search-microservice && docker compose pull && docker compose up -d --build"

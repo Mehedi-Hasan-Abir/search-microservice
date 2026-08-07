@@ -4,7 +4,7 @@ from pydantic_settings import BaseSettings
 class Settings(BaseSettings):
     opensearch_url: str = "http://localhost:9200"
     redis_url: str = "redis://localhost:6379/0"
-    database_url: str = "postgresql+asyncpg://search:search_dev_only@localhost:5432/food_search"
+    database_url: str = "postgresql+asyncpg://search:search_dev_only@localhost:5432/search_db"
     grpc_port: int = 50051
     cache_ttl_seconds: int = 300
     query_min_length: int = 2

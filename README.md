@@ -96,7 +96,7 @@ without re-parsing.
 
 ```bash
 docker compose logs -f api            # structured JSON: trace_id, query, latency_ms, cache_hit, results_count
-docker exec food-search-redis redis-cli FLUSHALL   # cold-start benchmark precondition
+docker exec search-redis redis-cli FLUSHALL   # cold-start benchmark precondition
 docker compose exec api python -c "import grpc, search_pb2, search_pb2_grpc; ..."  # gRPC admin from inside the container
 ```
 
