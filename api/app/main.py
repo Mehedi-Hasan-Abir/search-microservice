@@ -47,6 +47,15 @@ app = FastAPI(title="Search Microservice", version="1.1.0", lifespan=lifespan)
 Instrumentator().instrument(app).expose(app, endpoint="/metrics")
 
 
+def _timing_headers(latency_ms: float, source: str) -> dict[str, str]:
+    """Expose server-side latency and which layer answered, for the demo UI."""
+    return {
+        "X-Response-Time-Ms": f"{latency_ms:.2f}",
+        "X-Cache": source,
+        "Access-Control-Expose-Headers": "X-Response-Time-Ms, X-Cache",
+    }
+
+
 @app.get("/health/live")
 async def health_live() -> dict:
     return {"status": "ok"}
@@ -91,10 +100,14 @@ async def search(
 
     cached = await cache_get_raw(key)
     if cached is not None:
-        raw, count = cached
+        raw, count, layer = cached
         latency = (time.perf_counter() - start) * 1000
         log_request(q, latency, True, count, trace_id)
-        return Response(content=raw, media_type="application/json")
+        return Response(
+            content=raw,
+            media_type="application/json",
+            headers=_timing_headers(latency, layer),
+        )
 
     primary_results, secondary_results = await search_by_dataset(dataset, normalized, limits)
 
@@ -115,4 +128,8 @@ async def search(
 
     latency = (time.perf_counter() - start) * 1000
     log_request(q, latency, False, len(primary_results) + len(secondary_results), trace_id)
-    return Response(content=payload_str, media_type="application/json")
+    return Response(
+        content=payload_str,
+        media_type="application/json",
+        headers=_timing_headers(latency, "miss"),
+    )

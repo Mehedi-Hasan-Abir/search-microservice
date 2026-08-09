@@ -50,9 +50,22 @@ def stack():
 
         os.environ["OPENSEARCH_URL"] = f"http://127.0.0.1:{os_port}"
         os.environ["REDIS_URL"] = f"redis://127.0.0.1:{redis.get_exposed_port(6379)}/0"
-        os.environ["DATABASE_URL"] = pg.get_connection_url().replace("+psycopg2", "+asyncpg")
+        db_url = pg.get_connection_url().replace("+psycopg2", "+asyncpg")
+        os.environ["DATABASE_URL"] = db_url
         os.environ["AUTO_REINDEX"] = "false"
-        os.environ["DATASETS"] = "products,food" if HAS_FOOD_MAPPINGS else "products"
+        datasets = "products,food" if HAS_FOOD_MAPPINGS else "products"
+        os.environ["DATASETS"] = datasets
+
+        # settings is a module-level singleton built at import time, so pydantic
+        # reads env vars once and keeps the stale values (host "postgres" from
+        # .env) unless we push the runtime values back into the instance.
+        from app.config import settings
+
+        settings.opensearch_url = os.environ["OPENSEARCH_URL"]
+        settings.redis_url = os.environ["REDIS_URL"]
+        settings.database_url = db_url
+        settings.auto_reindex = False
+        settings.datasets = datasets
         yield os_port
 
 
@@ -76,7 +89,15 @@ def seeded(stack):
                 "(asin, title, description_indexed, brand, price, categories, popularity_score) "
                 "VALUES ($1,$2,$3,$4,$5,$6,$7)",
                 [
-                    ("B001", "wireless bluetooth headphones", "over-ear noise cancelling", "sony", 199.99, ["audio"], 0.9),
+                    (
+                        "B001",
+                        "wireless bluetooth headphones",
+                        "over-ear noise cancelling",
+                        "sony",
+                        199.99,
+                        ["audio"],
+                        0.9,
+                    ),
                     ("B002", "mechanical keyboard rgb", "blue switches", "corsair", 89.50, ["computer"], 0.8),
                     ("B003", "gaming laptop 16gb", "rtx graphics", "asus", 1299.00, ["computer"], 0.7),
                     ("B004", "stainless steel blender", "kitchen appliance", "ninja", 79.99, ["kitchen"], 0.6),

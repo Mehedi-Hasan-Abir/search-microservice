@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Benchmark results — Search Microservice</title>
+<style>
+  :root {
+    --bg:#0b0f14; --panel:#131a22; --line:#253141; --text:#e8eef6;
+    --muted:#8ba0b8; --accent:#5eead4; --warn:#fbbf24; --red:#f87171;
+    --mono: ui-monospace,"SF Mono","Cascadia Code",Menlo,Consolas,monospace;
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; background:var(--bg); color:var(--text); padding:44px 24px 60px;
+    font:16px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  }
+  .wrap { max-width:1000px; margin:0 auto; }
+  h1 { font-size:25px; margin:0 0 5px; letter-spacing:-.3px; }
+  .sub { color:var(--muted); font-size:14.5px; margin:0 0 30px; }
+  .sub b { color:var(--text); }
+
+  .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:13px; margin-bottom:30px; }
+  @media (max-width:820px){ .kpis{ grid-template-columns:repeat(2,1fr);} }
+  .kpi { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:17px 18px; }
+  .kpi .v { font-size:29px; font-family:var(--mono); color:var(--accent); letter-spacing:-1px; }
+  .kpi .v small { font-size:15px; color:var(--muted); letter-spacing:0; }
+  .kpi .k { color:var(--muted); font-size:12.5px; margin-top:5px; }
+
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:22px 24px; margin-bottom:18px; }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var(--muted); margin:0 0 4px; }
+  .card .note { color:var(--muted); font-size:13px; margin:0 0 20px; }
+
+  .bars { display:flex; flex-direction:column; gap:13px; }
+  .bar { display:grid; grid-template-columns:190px 1fr 96px; gap:14px; align-items:center; }
+  .bar .lb { font-size:13.5px; color:var(--text); }
+  .bar .lb i { display:block; color:var(--muted); font-size:11.5px; font-style:normal; font-family:var(--mono); }
+  .track { background:#0d141c; border-radius:6px; height:27px; overflow:hidden; border:1px solid #1c2732; }
+  .fill { height:100%; border-radius:5px 0 0 5px; display:block; }
+  .fill.good { background:linear-gradient(90deg,#0d9488,#5eead4); }
+  .fill.warn { background:linear-gradient(90deg,#a16207,#fbbf24); }
+  .val { font-family:var(--mono); font-size:14px; text-align:right; }
+  .val.good { color:var(--accent); } .val.warn { color:var(--warn); }
+
+  table { width:100%; border-collapse:collapse; font-size:13.5px; }
+  th { text-align:right; color:var(--muted); font-weight:600; font-size:11.5px;
+       text-transform:uppercase; letter-spacing:.06em; padding:0 0 11px; border-bottom:1px solid var(--line); }
+  th:first-child, td:first-child { text-align:left; }
+  td { padding:11px 0; border-bottom:1px solid #1a232d; font-family:var(--mono); text-align:right; }
+  tr:last-child td { border-bottom:none; }
+  td.name { font-family:inherit; }
+  td.pass { color:var(--accent); } td.slow { color:var(--warn); }
+  .tag { font-size:11px; padding:2px 7px; border-radius:5px; background:#134e4a; color:var(--accent); margin-left:7px; }
+
+  footer { color:#64798f; font-size:12.5px; text-align:center; margin-top:26px; font-family:var(--mono); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Load test results &mdash; 1,000,000 products</h1>
+  <p class="sub">
+    Measured with production container limits applied &mdash;
+    <b>0.5 CPU</b> for the API, <b>1.0</b> for OpenSearch, <b>2 vCPU / 12 GB</b> target.
+    All 8 scenarios: <b>0% HTTP errors</b>.
+  </p>
+
+  <div class="kpis">
+    <div class="kpi"><div class="v">3.2<small> ms</small></div><div class="k">P95, cache warm @ 180 req/s</div></div>
+    <div class="kpi"><div class="v">13<small> ms</small></div><div class="k">P95, unseen queries @ 179 req/s</div></div>
+    <div class="kpi"><div class="v">1046<small> req/s</small></div><div class="k">Throughput ceiling</div></div>
+    <div class="kpi"><div class="v">0<small>%</small></div><div class="k">Errors across all runs</div></div>
+  </div>
+
+  <div class="card">
+    <h2>P95 latency vs. the 100 ms target</h2>
+    <p class="note">The two scenarios that answer the design question are B and G. Log scale &mdash; the bars would be invisible otherwise.</p>
+    <div class="bars">
+      <div class="bar">
+        <span class="lb">B &mdash; Sustained, warm<i>200 VU · 180 req/s</i></span>
+        <span class="track"><span class="fill good" style="width:29%"></span></span>
+        <span class="val good">3.17 ms</span>
+      </div>
+      <div class="bar">
+        <span class="lb">G &mdash; Sustained, novel<i>200 VU · 179 req/s</i></span>
+        <span class="track"><span class="fill good" style="width:41%"></span></span>
+        <span class="val good">13.1 ms</span>
+      </div>
+      <div class="bar">
+        <span class="lb">Target SLA<i>P95 &lt; 100 ms</i></span>
+        <span class="track"><span class="fill good" style="width:55%;opacity:.42"></span></span>
+        <span class="val">100 ms</span>
+      </div>
+      <div class="bar">
+        <span class="lb">F &mdash; Novel storm<i>300 VU · 594 req/s</i></span>
+        <span class="track"><span class="fill warn" style="width:82%"></span></span>
+        <span class="val warn">1.20 s</span>
+      </div>
+      <div class="bar">
+        <span class="lb">C &mdash; Stress ceiling<i>1000 VU · 1046 req/s</i></span>
+        <span class="track"><span class="fill warn" style="width:82%"></span></span>
+        <span class="val warn">1.19 s</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>All scenarios</h2>
+    <p class="note">Scenarios A&ndash;E reuse a small query corpus the in-process cache absorbs. F, G and H run 29,811 unique typos to force real fuzzy work.</p>
+    <table>
+      <thead><tr>
+        <th>Scenario</th><th>VUs</th><th>req/s</th><th>P50</th><th>P95</th><th>P99</th>
+      </tr></thead>
+      <tbody>
+        <tr><td class="name">A &mdash; Baseline</td><td>50</td><td>43.5</td><td>1.90 ms</td><td class="pass">2.69 ms</td><td>3.32 ms</td></tr>
+        <tr><td class="name">B &mdash; Sustained<span class="tag">SLA</span></td><td>200</td><td>179.5</td><td>1.75 ms</td><td class="pass">3.17 ms</td><td>4.96 ms</td></tr>
+        <tr><td class="name">C &mdash; Stress</td><td>1000</td><td>1046</td><td>894 ms</td><td class="slow">1.19 s</td><td>1.40 s</td></tr>
+        <tr><td class="name">D &mdash; Cold start</td><td>500</td><td>1045</td><td>402 ms</td><td class="slow">604 ms</td><td>815 ms</td></tr>
+        <tr><td class="name">E &mdash; Fuzzy storm</td><td>300</td><td>982</td><td>290 ms</td><td class="slow">495 ms</td><td>604 ms</td></tr>
+        <tr><td class="name">F &mdash; High-card fuzzy</td><td>300</td><td>594</td><td>399 ms</td><td class="slow">1.20 s</td><td>1.69 s</td></tr>
+        <tr><td class="name">G &mdash; High-card sustained<span class="tag">SLA</span></td><td>200</td><td>179</td><td>2.61 ms</td><td class="pass">13.1 ms</td><td>70.5 ms</td></tr>
+        <tr><td class="name">H &mdash; Mixed 80/20</td><td>300</td><td>716</td><td>341 ms</td><td class="slow">794 ms</td><td>1.10 s</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>What scenario F found</h2>
+    <p class="note">Seven scenarios passed clean. The eighth was built to defeat the cache &mdash; and immediately failed 69.5% of requests.</p>
+    <table>
+      <thead><tr><th>Bug</th><th>Impact</th></tr></thead>
+      <tbody>
+        <tr><td class="name">Cache reader used a hard-coded field name from the other dataset &mdash; every Redis hit raised KeyError</td><td style="color:var(--red)">69.5% failures</td></tr>
+        <tr><td class="name">Redis pool sized at 50 connections for cache-warm traffic; 300 VUs at ~0% hit rate exhausted it</td><td style="color:var(--red)">Too many connections</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <footer>OpenSearch 2.14 · Redis 7.2 · PostgreSQL 16 · k6 v2.1 · 2026-08-07</footer>
+</div>
+</body>
+</html>

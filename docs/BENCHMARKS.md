@@ -151,3 +151,10 @@ Raw artifacts — k6 JSON exports, metric streams, per-container stats — are u
   It describes where the system saturates, not what it should be asked to serve.
 - **No sustained soak test.** The longest run is minutes, not hours, so slow
   memory leaks or index-merge pressure over time would not show up here.
+
+## Charts
+
+A rendered version of these tables lives in
+[assets/benchmarks.html](assets/benchmarks.html) — open it in a browser.
+[assets/VISUALS.md](assets/VISUALS.md) covers how to turn these numbers into
+presentable images.

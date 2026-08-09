@@ -19,8 +19,7 @@ def validate_dataset(dataset: str) -> str:
         raise ValueError(f"dataset must be one of {DATASETS}")
     if dataset not in settings.enabled_datasets:
         raise ValueError(
-            f"dataset '{dataset}' is not enabled on this deployment "
-            f"(enabled: {sorted(settings.enabled_datasets)})"
+            f"dataset '{dataset}' is not enabled on this deployment " f"(enabled: {sorted(settings.enabled_datasets)})"
         )
     return dataset
 

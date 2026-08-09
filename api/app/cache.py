@@ -50,16 +50,17 @@ async def close_redis() -> None:
         _pool = None
 
 
-async def cache_get_raw(key: str) -> tuple[str, int] | None:
+async def cache_get_raw(key: str) -> tuple[str, int, str] | None:
+    """Return (raw json, result count, layer) where layer is l1, l2, or None."""
     cached = _l1_get(key)
     if cached is not None:
-        return cached
+        return cached[0], cached[1], "l1"
     redis = await get_redis()
     raw = await redis.get(key)
     if raw is None:
         return None
     parsed = json.loads(raw)
-    return raw, sum(len(v) for k, v in parsed.items() if isinstance(v, list))
+    return raw, sum(len(v) for k, v in parsed.items() if isinstance(v, list)), "l2"
 
 
 async def cache_set_raw(key: str, value: str, count: int, ttl: int | None = None) -> None:
