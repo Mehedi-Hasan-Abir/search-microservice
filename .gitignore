@@ -20,6 +20,9 @@ Search_Microservice_SRS_v2_Updated.md
 SRS-v2-review-for-coding-agent.md
 CLAUDE.md
 
+# Marketing drafts + demo media — kept local, published to Medium, not the repo.
+blog/
+
 # Python
 __pycache__/
 *.pyc
