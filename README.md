@@ -1,8 +1,13 @@
 # Search Microservice
 
-A fuzzy search API over **1,000,000 real Amazon products**, built to run on a
-free-tier cloud VM (2 CPU, 12 GB RAM). It answers a typical query in **3 ms**,
-and in **13 ms** when the query has never been seen before.
+A search box looks simple — until you put **1,000,000 real products** behind it,
+add users who can't spell, and hundreds of them hitting it at once, on a server
+small enough to be free.
+
+This is that search box: a fuzzy search API over a million Amazon products and
+~29,000 brands, built to fit a free-tier cloud VM (2 CPU, 12 GB RAM). It answers
+a typical query in **3 ms**, and in **13 ms** when the query has never been seen
+before.
 
 The interesting part isn't the search itself — it's keeping it fast inside a
 small resource budget, and enforcing that budget while benchmarking instead of
@@ -32,10 +37,19 @@ them. All runs had 0% HTTP errors.
 The target was P95 under 100 ms at roughly 200 req/s. It passes with about 30x
 margin warm, and 7x margin on queries that miss every cache layer.
 
-Full tables, method, and the two bugs the load tests exposed are in
-[docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+### The test that mattered
+
+Seven of the eight load tests passed clean. The eighth was built to defeat the
+cache — **29,811 unique misspelled queries**, so almost every request did real
+work instead of hitting a warm result. It failed **69.5% of requests**, and that
+was the most useful result in the whole project: it exposed two real bugs that
+every happy-path test had hidden. Full tables, method, and the bug write-ups are
+in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## How it works
+
+Five services, each doing one job well. The engineering isn't in any single one —
+it's in the rules connecting them.
 
 ```
                     ┌──────────────────────────────┐
@@ -68,6 +82,17 @@ A request walks this path:
 
 Postgres is never in the read path. It holds the canonical rows; OpenSearch is a
 derived view, rebuilt by the admin `Reindex` call.
+
+Three decisions did most of the work:
+
+- **Postgres never answers a search.** It's the source of truth; OpenSearch is a
+  derived view that can be rebuilt from scratch anytime, so a bad index is never
+  a data-loss event.
+- **The cache is disposable on purpose.** Lose Redis and you lose speed, nothing
+  else — which is exactly why it never pays the cost of writing to disk.
+- **OpenSearch gets only half its memory, deliberately.** The other half stays
+  free for the OS page cache the engine leans on; handing the JVM everything is a
+  tempting "optimization" that makes it slower and can crash it under load.
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers index design, why the cache
 key is hashed, and how fuzzy matching actually behaves.
@@ -134,15 +159,3 @@ loadtest/   k6 scenarios A–H
 tests/      pytest unit + Testcontainers integration
 docs/       architecture, benchmarks, decisions, data, runbook
 ```
-
-## Project status
-
-This is a portfolio project, not a deployed service. The stack, benchmarks, and
-CI pipeline are real and reproducible locally. **The Oracle Cloud deployment has
-not been run** — [docs/runbook.md](docs/runbook.md) is written and reviewed but
-untested against a live VM, and says so where it matters.
-
-A second dataset (restaurants and dishes) exists in the schema and code paths.
-Its source data is personal and stays local, so it ships disabled via
-`DATASETS=products`. That is why [db/init.sql](db/init.sql) and the tests
-reference `restaurants` and `dishes`.
